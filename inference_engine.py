@@ -1,6 +1,9 @@
 import pandas as pd
 import xgboost as xgb
-from strategies.mean_reversion_engine import MeanReversionEngine
+
+# IMPORT BOTH ENGINES
+from strategies.breakout_engine import BreakoutEngine
+from strategies.trend_following_engine import TrendFollowingEngine
 
 class InferenceEngine:
     def __init__(self):
@@ -27,6 +30,7 @@ class InferenceEngine:
             payload = json_request.get('payload', {})
 
             # 1. Extract Features
+            # The strategy instance handles its own specific feature logic (Trend vs Breakout)
             result = strategy.extract_features(payload)
             if not result:
                  return {"status": "ERROR", "error": "Data Incomplete or History too short"}
@@ -58,23 +62,73 @@ class InferenceEngine:
 def get_configured_engine():
     engine = InferenceEngine()
     
-    # PROFILE 6 BREAKOUT CONFIGURATION (EURUSD H1 TP=1ATR SL=0.75ATR)
-    p6_1ATR_config = {
+    # ---------------------------------------------------------
+    # PROFILE 6: VOLATILITY BREAKOUT (Legacy Mean Reversion Logic)
+    # ---------------------------------------------------------
+    p6_config = {
         "primary_tf": 16385,    # H1
         "secondary_tf": 16388,  # H4
-        "atr_multiplier": 1.0,
+        # Note: Multipliers here are for labeling during re-training
+        # For inference, they just confirm config alignment
+        "atr_multiplier": 1.0,  
         "time_limit": 12
     }
     
-    # Register Profile 6
     engine.register_strategy(
-        strategy_id="PROFILE_6_EURUSD_H1_1ATR_DEPTH6",
-        strategy_class=MeanReversionEngine, #mean reversion engine but found breakout pattern
+        strategy_id="PROFILE_6_EURUSD_H1_BREAKOUT",
+        strategy_class=BreakoutEngine, 
         model_path="models/Brain_Breakout_TP1ATR_SL075ATR_Feature6_Depth6.json",
-        threshold=0.60,
-        config=p6_1ATR_config
+        threshold=0.60, # Optimized Threshold for Breakout
+        config=p6_config
     )
 
+    # ---------------------------------------------------------
+    # PROFILE 5: TREND FOLLOWING (Runner Protocol)
+    # ---------------------------------------------------------
+    p5_001_config = {
+        "primary_tf": 16385,    # H1
+        "secondary_tf": 16388,  # H4
+        "atr_multiplier": 2.0,  # Trend Target (Not strictly used in inference but good for metadata)
+        "time_limit": 48
+    }
+
+    engine.register_strategy(
+        strategy_id="brain_trend_001",
+        strategy_class=TrendFollowingEngine,
+        model_path="experiments/brain_trend_001.json",
+        threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
+        config=p5_001_config
+    )
+
+    p5_002_config = {
+        "primary_tf": 16385,    # H1
+        "secondary_tf": 16388,  # H4
+        "atr_multiplier": 2.0,  # Trend Target (Not strictly used in inference but good for metadata)
+        "time_limit": 48
+    }
+
+    engine.register_strategy(
+        strategy_id="brain_trend_002",
+        strategy_class=TrendFollowingEngine,
+        model_path="experiments/brain_trend_002.json",
+        threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
+        config=p5_002_config
+    )
+
+    p5_003_config = {
+        "primary_tf": 16385,    # H1
+        "secondary_tf": 16388,  # H4
+        "atr_multiplier": 1.5,  # Trend Target (Not strictly used in inference but good for metadata)
+        "time_limit": 36
+    }
+
+    engine.register_strategy(
+        strategy_id="brain_trend_003",
+        strategy_class=TrendFollowingEngine,
+        model_path="experiments/brain_trend_003.json",
+        threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
+        config=p5_003_config
+    )    
 
 
     return engine

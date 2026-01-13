@@ -22,8 +22,8 @@ class TrendFollowingEngine(BreakoutEngine):
         Time Limit: 48 Bars (2 Days).
         """
         # 1. Config
-        tp_mult = 2.0
-        sl_mult = 1.5
+        tp_mult = 1.5
+        sl_mult = 1.0
         time_limit = 48
         primary_tf = self.config.get('primary_tf', 16385)
 

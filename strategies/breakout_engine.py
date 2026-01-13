@@ -38,8 +38,8 @@ class BreakoutEngine(BaseStrategy):
         raw_direction = trade_event.get('signal_direction') 
         signal_price = trade_event.get('signal_price')
         if raw_direction is None or signal_price is None: return None
-        #direction = 1 if raw_direction == 0 else -1
-        direction = -1 if raw_direction == 0 else 1
+        direction = 1 if raw_direction == 0 else -1
+        #direction = -1 if raw_direction == 0 else 1 
 
         # 4. BASE DATA (Chronological: -1 is Newest)
         candles = h1_snap.get('candles', [])
@@ -240,7 +240,7 @@ class BreakoutEngine(BaseStrategy):
         
         for i in range(limit):
             f_c = future_candles[i]
-            if direction == 1: # Long
+            if direction == -1: # Long, purposefully reversed direction to force mean reversion training data to be used to train breakout
                 if f_c['l'] <= sl: return 0 
                 if f_c['h'] >= tp: return 1
             else: # Short
