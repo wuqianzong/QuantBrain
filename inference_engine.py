@@ -75,9 +75,9 @@ def get_configured_engine():
     }
     
     engine.register_strategy(
-        strategy_id="PROFILE_6_EURUSD_H1_BREAKOUT",
+        strategy_id="prod_brain_breakout_001",
         strategy_class=BreakoutEngine, 
-        model_path="models/Brain_Breakout_TP1ATR_SL075ATR_Feature6_Depth6.json",
+        model_path="models/brain_breakout_001.json",
         threshold=0.60, # Optimized Threshold for Breakout
         config=p6_config
     )
@@ -93,7 +93,7 @@ def get_configured_engine():
     }
 
     engine.register_strategy(
-        strategy_id="brain_trend_001",
+        strategy_id="exp_brain_trend_001",
         strategy_class=TrendFollowingEngine,
         model_path="experiments/brain_trend_001.json",
         threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
@@ -108,9 +108,9 @@ def get_configured_engine():
     }
 
     engine.register_strategy(
-        strategy_id="brain_trend_002",
+        strategy_id="prod_brain_trend_002",
         strategy_class=TrendFollowingEngine,
-        model_path="experiments/brain_trend_002.json",
+        model_path="models/brain_trend_002.json",
         threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
         config=p5_002_config
     )
@@ -123,7 +123,7 @@ def get_configured_engine():
     }
 
     engine.register_strategy(
-        strategy_id="brain_trend_003",
+        strategy_id="exp_brain_trend_003",
         strategy_class=TrendFollowingEngine,
         model_path="experiments/brain_trend_003.json",
         threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)

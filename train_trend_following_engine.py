@@ -10,7 +10,7 @@ from strategies.trend_following_engine import TrendFollowingEngine
 
 # Configuration
 FILE_PATH = 'AI_Training_Data.jsonl'
-MODEL_OUTPUT = 'experiments/brain_trend_003.json'
+MODEL_OUTPUT = 'experiments/brain_trend_004.json'
 
 TRAIN_CONFIG = {
     "primary_tf": 16385,
