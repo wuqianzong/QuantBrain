@@ -85,9 +85,9 @@ Brain saved to experiments/brain_trend_001.json
 
 
 2. SL=1ATR, TP=2ATR Time=48
-    status: lab
+    status: production!!!!
     id: brain_trend_002
-    location: experiments\brain_trend_002.json
+    location: models\brain_trend_002.json
 
 Initializing Profile 5 (Trend) Engine...
 Loading data from AI_Training_Data.jsonl...
@@ -232,3 +232,70 @@ Brain saved to experiments/brain_trend_003.json
     status: lab
     id: brain_trend_004
     location: experiments\brain_trend_004.json
+
+(quantbrain) bensonwu@Benson quantbrain % python train_trend_following_engine.py
+Initializing Profile 5 (Trend) Engine...
+Loading data from AI_Training_Data.jsonl...
+Dataset Shape: (1832, 21)
+Class Distribution:
+LABEL
+0    1320
+1     512
+Name: count, dtype: int64
+
+Training Trend Model...
+
+=== Profile 5 Trend Performance ===
+              precision    recall  f1-score   support
+
+           0       0.73      0.79      0.76       268
+           1       0.28      0.22      0.25        99
+
+    accuracy                           0.63       367
+   macro avg       0.51      0.50      0.50       367
+weighted avg       0.61      0.63      0.62       367
+
+Confusion Matrix:
+[[211  57]
+ [ 77  22]]
+
+=== Feature Importance ===
+                Feature     Score
+4     Impulse_Convexity  0.057678
+1        Dist_MA_ZScore  0.054317
+15      Opening_Gap_ATR  0.054158
+5   Range_Expansion_Idx  0.054058
+17       Momentum_Decay  0.053990
+7        BB_Width_Ratio  0.053270
+12           RSI_H4_Raw  0.053173
+14        Body_Strength  0.053114
+9          Volume_Ratio  0.051743
+8             ATR_Shock  0.051686
+10         MTF_Trend_H4  0.051052
+6          RSI_Velocity  0.051001
+0           BB_Pos_Norm  0.050246
+19             Hour_Cos  0.049184
+13           Wick_Ratio  0.049139
+3         Price_Impulse  0.048361
+2        Price_Rank_Win  0.048229
+18             Hour_Sin  0.043997
+16        Trend_Fatigue  0.039142
+11       Flow_Alignment  0.032461
+
+=== THRESHOLD OPTIMIZATION SCAN ===
+Threshold  | Precision (Win%)   | Trades Taken    | Recall    
+-----------------------------------------------------------------
+> 0.50     | 27.85%           | 79              | 22.22%
+> 0.55     | 37.21%           | 43              | 16.16%
+> 0.60     | 50.00%           | 22              | 11.11%
+> 0.65     | 50.00%           | 8               | 4.04%
+> 0.70     | N/A (No Trades)    | 0               | 0.00%
+> 0.75     | N/A (No Trades)    | 0               | 0.00%
+> 0.80     | N/A (No Trades)    | 0               | 0.00%
+> 0.85     | N/A (No Trades)    | 0               | 0.00%
+> 0.90     | N/A (No Trades)    | 0               | 0.00%
+-----------------------------------------------------------------
+RECOMMENDATION: Set AI_Threshold to 0.60
+Expected Win Rate: 50.00%
+
+Brain saved to experiments/brain_trend_004.json

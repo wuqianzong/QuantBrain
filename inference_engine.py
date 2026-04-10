@@ -30,15 +30,29 @@ class InferenceEngine:
             payload = json_request.get('payload', {})
 
             # 1. Extract Features
-            # The strategy instance handles its own specific feature logic (Trend vs Breakout)
             result = strategy.extract_features(payload)
             if not result:
                  return {"status": "ERROR", "error": "Data Incomplete or History too short"}
             
             feat_dict, _, _, _ = result
             
-            # 2. Predict
+            # 2. Predict (With Column Alignment)
             df = pd.DataFrame([feat_dict])
+            
+            # --- CRITICAL FIX: REORDER COLUMNS ---
+            # XGBoost requires columns to be in the EXACT order as training.
+            # We get the list of feature names directly from the loaded booster.
+            if hasattr(strategy.model, 'feature_names') and strategy.model.feature_names:
+                expected_cols = strategy.model.feature_names
+                
+                # Verify we have all required columns
+                missing = [c for c in expected_cols if c not in df.columns]
+                if missing:
+                    return {"status": "ERROR", "error": f"Missing features for model: {missing}"}
+                
+                # Force the order
+                df = df[expected_cols]
+            
             dmatrix = xgb.DMatrix(df)
             prob = float(strategy.model.predict(dmatrix)[0])
 
@@ -63,13 +77,11 @@ def get_configured_engine():
     engine = InferenceEngine()
     
     # ---------------------------------------------------------
-    # PROFILE 6: VOLATILITY BREAKOUT (Legacy Mean Reversion Logic)
+    # PROFILE 6: VOLATILITY BREAKOUT
     # ---------------------------------------------------------
     p6_config = {
         "primary_tf": 16385,    # H1
         "secondary_tf": 16388,  # H4
-        # Note: Multipliers here are for labeling during re-training
-        # For inference, they just confirm config alignment
         "atr_multiplier": 1.0,  
         "time_limit": 12
     }
@@ -77,58 +89,27 @@ def get_configured_engine():
     engine.register_strategy(
         strategy_id="prod_brain_breakout_001",
         strategy_class=BreakoutEngine, 
-        model_path="models/brain_breakout_001.json",
-        threshold=0.60, # Optimized Threshold for Breakout
+        model_path="experiments/Expr_Brain_Breakout_001.json",
+        threshold=0.60, 
         config=p6_config
     )
 
     # ---------------------------------------------------------
-    # PROFILE 5: TREND FOLLOWING (Runner Protocol)
+    # PROFILE 5: TREND FOLLOWING
     # ---------------------------------------------------------
-    p5_001_config = {
-        "primary_tf": 16385,    # H1
-        "secondary_tf": 16388,  # H4
-        "atr_multiplier": 2.0,  # Trend Target (Not strictly used in inference but good for metadata)
-        "time_limit": 48
-    }
-
-    engine.register_strategy(
-        strategy_id="exp_brain_trend_001",
-        strategy_class=TrendFollowingEngine,
-        model_path="experiments/brain_trend_001.json",
-        threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
-        config=p5_001_config
-    )
-
     p5_002_config = {
         "primary_tf": 16385,    # H1
         "secondary_tf": 16388,  # H4
-        "atr_multiplier": 2.0,  # Trend Target (Not strictly used in inference but good for metadata)
+        "atr_multiplier": 2.0,  
         "time_limit": 48
     }
 
     engine.register_strategy(
         strategy_id="prod_brain_trend_002",
         strategy_class=TrendFollowingEngine,
-        model_path="models/brain_trend_002.json",
-        threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
+        model_path="models/test_brain_Profile5_Trend_5Feature_final.json",
+        threshold=0.50, 
         config=p5_002_config
     )
-
-    p5_003_config = {
-        "primary_tf": 16385,    # H1
-        "secondary_tf": 16388,  # H4
-        "atr_multiplier": 1.5,  # Trend Target (Not strictly used in inference but good for metadata)
-        "time_limit": 36
-    }
-
-    engine.register_strategy(
-        strategy_id="exp_brain_trend_003",
-        strategy_class=TrendFollowingEngine,
-        model_path="experiments/brain_trend_003.json",
-        threshold=0.55, # Optimized Threshold for Trend (Example, update based on your scan)
-        config=p5_003_config
-    )    
-
 
     return engine
