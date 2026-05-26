@@ -6,18 +6,19 @@ from quant_lib import FeatureStore as fs
 
 class TrendFollowingEngine(BaseStrategy):
     """
-    Profile 5: Trend Hunter (Spec v2.0).
-    Philosophy: Macro Flow + Momentum Physics + Liquidity Vacuum.
+    Profile 5: Trend Hunter (Spec v2.1).
+    Philosophy: Macro Flow + Momentum Physics + Liquidity Vacuum + Spatiotemporal Constraints.
     Features: 
       - H4 MACD Physics (Velocity/Acceleration)
       - H4 DMI Vacuum
       - H1 Breakout Ignition
+      - Phase 2: Spatiotemporal Constraints (Deviation, Persistence, KER, Acceleration)
     """
 
     def load_model(self):
         self.model = xgb.Booster()
         self.model.load_model(self.model_path)
-        print(f"   [+] Loaded Trend Brain (Spec v2.0): {self.model_path}")
+        print(f"   [+] Loaded Trend Brain (Spec v2.1): {self.model_path}")
 
     def get_snapshot(self, context_list, tf_id):
         if not context_list: return None
@@ -28,7 +29,7 @@ class TrendFollowingEngine(BaseStrategy):
 
     def extract_features(self, trade_event):
         """
-        EXTRACTOR v2.0: Trend + Momentum Physics.
+        EXTRACTOR v2.1: Trend + Momentum Physics + Spatiotemporal.
         """
         # 1. Config & Data Retrieval
         primary_tf = self.config.get('primary_tf', 16385)   # H1
@@ -85,17 +86,11 @@ class TrendFollowingEngine(BaseStrategy):
                     feat['H4_Hist_Velocity'] = (hist_0 / (hist_1+ 1e-9)) 
                     feat['H1_Hist_Velocity'] = (H1_hist_arr[idx] / (H1_hist_arr[idx-3]+ 1e-9)) 
                     
-                    # 3. Acceleration (Convexity)
-                    # (Current Move) - (Previous Move)
-                    #vel_curr = hist_0 - hist_1
-                    #vel_prev = hist_1 - hist_2
-                    #feat['H4_Hist_Convexity'] = (vel_curr - vel_prev) / atr_h4
                 else:
                     # Fallback defaults
                     feat['H4_MACD_Norm'] = 0.0
                     feat['H4_Hist_Norm'] = 0.0
                     feat['H4_Hist_Velocity'] = 0.0
-                    #feat['H4_Hist_Convexity'] = 0.0
 
                 # =========================================================
                 # GROUP B: MACRO FLOW (H4 Price) - "The Tide"
@@ -114,9 +109,8 @@ class TrendFollowingEngine(BaseStrategy):
                 trend_val = (h4_close - h4_sma25) / (h4_atr + 1e-9)
                 feat['MTF_Trend_H4'] = (h4_close - h4_ema50) / (h4_atr + 1e-9)
                 feat['H1_Vol_Change']=h1_candles[-2]['v']/h1_candles[-4]['v']
-                #feat['H4_Vol_Change']=h4_candles[-2]['v']/h4_candles[-4]['v']
+                
                 # Flow Alignment: Are we swimming with the river?
-                # Calculated here to ensure feature availability for whitelist
                 feat['Flow_Alignment'] = direction * np.sign(trend_val)
 
                 #RSI
@@ -126,8 +120,6 @@ class TrendFollowingEngine(BaseStrategy):
                 feat['H1_Candle_Change']=((h1_candles[-2]['h']-h1_candles[-2]['l'])/(h4_candles[-2]['h']-h4_candles[-2]['l']))
                 feat['H1_ATR']=h1_atr[-4]
                 feat['H4_ATR']=h4_atr
-
-                
 
                 # =========================================================
                 # GROUP C: STRUCTURAL EXHAUSTION (H4 DMI) - "The Fuel"
@@ -139,7 +131,6 @@ class TrendFollowingEngine(BaseStrategy):
                 h1_ibb_lower=h1_snap.get('ibb_lower',[])
                 h1_ibb_upper=h1_snap.get('ibb_upper',[])
 
-                
                 if direction==-1:
                     feat['H1_IBB_Breach']=(h1_candles[-2]['h']-h1_ibb_upper[-2])
                     feat['H1_IBB_Breach2']=(h1_candles[-3]['h']-h1_ibb_upper[-3])
@@ -156,12 +147,8 @@ class TrendFollowingEngine(BaseStrategy):
                     dp = di_plus
                     dm = di_minus
                     
-                    #feat['H4_DI_Plus'] = dp
-                    #feat['H4_DI_Minus'] = dm
                     feat['H4_DI_Floor'] = min(dp[-2],dm[-2])/adx_arr[-2]
                     feat['H4_DI_Cap'] = max(dp[-2],dm[-2])/adx_arr[-2]
-                    #feat['H4_DI_Floor'] = min(dp[-2],dm[-2])/(dp[-2]-dm[-2])
-                    #feat['H4_DI_Diff']=dp-dm
                     feat['H4_DI_Diff']=((dp[-2]-dm[-2])/adx_arr[-2])
                 else:
                     feat['H4_DI_Floor'] = 0.0
@@ -176,7 +163,6 @@ class TrendFollowingEngine(BaseStrategy):
                 return None
         else:
             return None 
-        # ... (在提取完 H4_ADX_Main 和 H1_RSI_Raw 之后) ...
 
         # =========================================================
         # NEW FEATURE: MTF_Elasticity (The Slingshot)
@@ -188,12 +174,8 @@ class TrendFollowingEngine(BaseStrategy):
             
             # 弹性计算 (越高越好)
             if direction == 1: # Buy Signal
-                # 买入时：喜欢高 ADX + 低 RSI
-                # 分母加 1.0 防止除以零
                 feat['MTF_Elasticity'] = adx_val / (rsi_val + 1.0)
             else: # Sell Signal
-                # 卖出时：喜欢高 ADX + 高 RSI
-                # RSI 越高，(100-RSI) 越小，分母越小，得分越高
                 feat['MTF_Elasticity'] = adx_val / ((100.0 - rsi_val) + 1.0)
                 
         except Exception:
@@ -216,23 +198,80 @@ class TrendFollowingEngine(BaseStrategy):
                     feat['Dist_MA_ZScore'] = 0.0
             else:
                 feat['Dist_MA_ZScore'] = 0.0
-            
-            # Volatility Expansion
-            #bb_u = h1_snap['ibb_upper']
-            #bb_l = h1_snap['ibb_lower']
-            
-            #if len(bb_u) > 50:
-                #width_now = bb_u[-2] - bb_l[-2]
-                # Last 50 bars average
-                #widths_hist = [(bb_u[i] - bb_l[i]) for i in range(len(bb_u)-52, len(bb_u)-2)]
-                #width_avg = np.mean(widths_hist)
-                
-                #feat['BB_Width_Ratio'] = width_now / (width_avg + 1e-9)
-            #else:
-                #feat['BB_Width_Ratio'] = 1.0
                 
         except (IndexError, KeyError):
             return None
+
+        # =========================================================
+        # PHASE 2: SPATIOTEMPORAL CONSTRAINTS
+        # =========================================================
+        try:
+            # Feature 1: MTF_Spatial_Deviation
+            # 使用前面 Group B 已提取的 H4_EMA100 (h4_ema100)
+            dev = ((close_h1 - h4_ema100) / (h4_ema100 + 1e-9)) * 10000
+            feat['MTF_Spatial_Deviation'] = np.clip(dev, -200.0, 200.0)
+
+            # Feature 2: H4_Trend_Persistence
+            # 使用 H4 周期历史数组遍历状态
+            counter = 0
+            limit_h4 = min(90, len(adx_arr) - 1)
+            for i in range(2, limit_h4 + 1):
+                idx = -i
+                adx_i = adx_arr[idx]
+                dp_i = di_plus[idx]
+                dm_i = di_minus[idx]
+                
+                is_bull = (adx_i > 25) and (dp_i > dm_i)
+                is_bear = (adx_i > 25) and (dm_i > dp_i)
+                
+                if direction == 1 and is_bull:
+                    counter += 1
+                elif direction == -1 and is_bear:
+                    counter += 1
+                else:
+                    break # 趋势状态中断，停止计数
+            feat['H4_Trend_Persistence'] = np.log(counter + 1.0)
+
+            # Feature 3: H1_Spatiotemporal_Efficiency (KER)
+            N = 10
+            if len(candles_h1) >= N + 2:
+                close_t = candles_h1[-2]['c']
+                close_t_n = candles_h1[-2 - N]['c']
+                displacement = abs(close_t - close_t_n)
+                
+                path = 0.0
+                for i in range(1, N + 1):
+                    idx1 = -2 - i + 1
+                    idx2 = -2 - i
+                    path += abs(candles_h1[idx1]['c'] - candles_h1[idx2]['c'])
+                    
+                feat['H1_Spatiotemporal_Efficiency'] = displacement / (path + 1e-6)
+            else:
+                feat['H1_Spatiotemporal_Efficiency'] = 0.0
+
+            # Feature 4: H1_Momentum_Acceleration (Optimized with 3-bar step)
+            # RSI 已经通过除以 100 被处理过，这里直接用 raw rsi 数组里的真实值计算
+            if len(h1_rsi) >= 8:
+                rsi_t = h1_rsi[-2]
+                rsi_t3 = h1_rsi[-5]
+                rsi_t6 = h1_rsi[-8]
+                
+                accel = (rsi_t - rsi_t3) - (rsi_t3 - rsi_t6)
+                
+                # Directional Alignment 
+                if direction == -1:
+                    accel = -accel
+                    
+                feat['H1_Momentum_Acceleration'] = accel
+            else:
+                feat['H1_Momentum_Acceleration'] = 0.0
+
+        except Exception as e:
+            # 安全熔断，防止某一维度缺失导致整行数据被丢弃
+            feat['MTF_Spatial_Deviation'] = 0.0
+            feat['H4_Trend_Persistence'] = 0.0
+            feat['H1_Spatiotemporal_Efficiency'] = 0.0
+            feat['H1_Momentum_Acceleration'] = 0.0
 
         return feat, direction, signal_price, h1_snap['atr'][-2]
 

@@ -34,7 +34,12 @@ FEATURE_LIST = [
     'H4_ADX_Main',      # The Regime
     'Flow_Alignment',   # The Guardrail
     'MTF_Trend_H4',     # Macro Context
-    'H1_RSI_Raw'        # Micro Timing
+    'H1_RSI_Raw',        # Micro Timing
+# --- 新增的 Phase 2 时空特征 ---
+    'MTF_Spatial_Deviation',         # 空间约束 (均值回归防守)
+    'H4_Trend_Persistence',          # 时间约束 (趋势衰老度量)
+    'H1_Spatiotemporal_Efficiency',  # 时空做功效率 (KER变体)
+    'H1_Momentum_Acceleration'       # 动能二阶导数 (加速度衰减)
 ]
 
 def load_data():

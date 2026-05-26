@@ -10,7 +10,7 @@ from strategies.trend_following_engine import TrendFollowingEngine
 # --- CONFIGURATION ---
 FILE_PATH = 'AI_Training_Data_P5.jsonl'
 MODEL_OUTPUT_DIR = 'models/'
-PROFILE_NAME = "Profile5_Trend_5Feature"
+PROFILE_NAME = "Profile5_Trend_Phase2_8Features"
 GOVERNANCE_FILE = 'governance_log.json'
 
 TRAIN_CONFIG = {
@@ -24,11 +24,16 @@ TRAIN_CONFIG = {
 FEATURE_WHITELIST = [
     'H1_IBB_Breach',
     'H1_Vol_Change',
-    'H1_Trend_Start',
-    'H1_Hist_Velocity',
+    #'H1_Trend_Start',
+    #'H1_Hist_Velocity',
     'H4_DI_Cap',
     'H4_ADX_Main',      # Regime (Strength)
-    'Flow_Alignment'   # Guardrail (Direction)
+    #'Flow_Alignment',   # Guardrail (Direction)
+# --- 新增的 Phase 2 时空特征 ---
+    'MTF_Spatial_Deviation',         # 空间约束 (均值回归防守)
+    'H4_Trend_Persistence',          # 时间约束 (趋势衰老度量)
+    'H1_Spatiotemporal_Efficiency',  # 时空做功效率 (KER变体)
+    'H1_Momentum_Acceleration'       # 动能二阶导数 (加速度衰减)
 ]
 
 # Risk Settings
@@ -37,13 +42,13 @@ REWARD_UNIT = 2.0 # TP
 
 # --- GOVERNANCE: FREEZE CLAUSE ---
 HYPERPARAMS = {
-    "n_estimators": 1200,
-    "learning_rate": 0.015,
-    "max_depth": 4,
-    "min_child_weight": 3,
-    "gamma": 0.03,
-    "subsample": 0.75,
-    "colsample_bytree": 0.75,
+    "n_estimators": 1600,
+    "learning_rate": 0.04989399746296521,
+    "max_depth": 5,
+    "min_child_weight": 4,
+    "gamma": 0.032690916436887915,
+    "subsample": 0.8172577172747882,
+    "colsample_bytree": 0.9399381212536048,
     "early_stopping_rounds": 50
 }
 
