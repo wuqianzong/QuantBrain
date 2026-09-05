@@ -29,7 +29,7 @@ class TrendFollowingEngine(BaseStrategy):
 
     def extract_features(self, trade_event):
         """
-        EXTRACTOR v2.1: Trend + Momentum Physics + Spatiotemporal. 
+        EXTRACTOR v2.1: Trend + Momentum Physics + Spatiotemporal.
         """
         # 1. Config & Data Retrieval
         primary_tf = self.config.get('primary_tf', 16385)   # H1

@@ -10,7 +10,7 @@ from strategies.trend_following_engine import TrendFollowingEngine
 # --- CONFIGURATION ---
 FILE_PATH = 'AI_Training_Data_P5.jsonl'
 MODEL_OUTPUT_DIR = 'models/'
-PROFILE_NAME = "Profile5_Trend_5Feature"
+PROFILE_NAME = "Profile5_Trend_Phase2_8Features"
 GOVERNANCE_FILE = 'governance_log.json'
 
 TRAIN_CONFIG = {
@@ -23,14 +23,14 @@ TRAIN_CONFIG = {
 # [UPDATED] FEATURE WHITELIST (Spec v2.0)
 # 强制覆盖为最新实际输出的 8 因子白名单
 FEATURE_WHITELIST = [
-    'H1_IBB_Breach', 
-    'H1_Vol_Change', 
-    'H4_DI_Cap', 
-    'H4_ADX_Main', 
-    'MTF_Spatial_Deviation', 
-    'H4_Trend_Persistence', 
-    'H1_Spatiotemporal_Efficiency', 
-    'H1_Momentum_Acceleration'
+    'H1_IBB_Breach',
+    'H1_Vol_Change',
+    'H4_DI_Cap',
+    'H4_ADX_Main',
+    'MTF_Spatial_Deviation',         # 空间约束 (均值回归防守)
+    'H4_Trend_Persistence',          # 时间约束 (趋势衰老度量)
+    'H1_Spatiotemporal_Efficiency',  # 时空做功效率 (KER变体)
+    'H1_Momentum_Acceleration'       # 动能二阶导数 (加速度衰减)
 ]
 
 # Risk Settings

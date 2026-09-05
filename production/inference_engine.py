@@ -107,7 +107,7 @@ def get_configured_engine():
     engine.register_strategy(
         strategy_id="prod_brain_trend_002",
         strategy_class=TrendFollowingEngine,
-        model_path="models/test_brain_Profile5_Trend_5Feature_final.json",
+        model_path="models/research/test_brain_Profile5_Trend_Phase2_8Features_final.json",
         threshold=0.50, 
         config=p5_002_config
     )
