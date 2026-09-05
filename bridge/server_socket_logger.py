@@ -169,7 +169,7 @@ def start_server():
                         if res['verdict']:
                              print(f"[{sid}] *** APPROVED *** Prob: {res['probability']}")
 
-                        log_inference_data(request_json, response)
+                        #log_inference_data(request_json, response)
                 except Exception as e:
                      print(f"[ENGINE ERROR] Processing failed: {e}")
                      traceback.print_exc() # Print full stack trace

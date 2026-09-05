@@ -21,14 +21,16 @@ TRAIN_CONFIG = {
 }
 
 # [UPDATED] FEATURE WHITELIST (Spec v2.0)
+# 强制覆盖为最新实际输出的 8 因子白名单
 FEATURE_WHITELIST = [
-    'H1_IBB_Breach',
-    'H1_Vol_Change',
-    'H1_Trend_Start',
-    'H1_Hist_Velocity',
-    'H4_DI_Cap',
-    'H4_ADX_Main',      # Regime (Strength)
-    'Flow_Alignment'   # Guardrail (Direction)
+    'H1_IBB_Breach', 
+    'H1_Vol_Change', 
+    'H4_DI_Cap', 
+    'H4_ADX_Main', 
+    'MTF_Spatial_Deviation', 
+    'H4_Trend_Persistence', 
+    'H1_Spatiotemporal_Efficiency', 
+    'H1_Momentum_Acceleration'
 ]
 
 # Risk Settings
@@ -37,13 +39,13 @@ REWARD_UNIT = 2.0 # TP
 
 # --- GOVERNANCE: FREEZE CLAUSE ---
 HYPERPARAMS = {
-    "n_estimators": 1200,
-    "learning_rate": 0.015,
-    "max_depth": 4,
-    "min_child_weight": 3,
-    "gamma": 0.03,
-    "subsample": 0.75,
-    "colsample_bytree": 0.75,
+    "n_estimators": 1600,
+    "learning_rate": 0.04989399746296521,
+    "max_depth": 5,
+    "min_child_weight": 4,
+    "gamma": 0.032690916436887915,
+    "subsample": 0.8172577172747882,
+    "colsample_bytree": 0.9399381212536048,
     "early_stopping_rounds": 50
 }
 
