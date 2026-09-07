@@ -2,8 +2,12 @@ import pandas as pd
 import xgboost as xgb
 
 # IMPORT BOTH ENGINES
-from strategies.breakout_engine import BreakoutEngine
-from strategies.trend_following_engine import TrendFollowingEngine
+try:
+    from production.strategies.breakout_engine import BreakoutEngine
+    from production.strategies.trend_following_engine import TrendFollowingEngine
+except ModuleNotFoundError:
+    from strategies.breakout_engine import BreakoutEngine
+    from strategies.trend_following_engine import TrendFollowingEngine
 
 class InferenceEngine:
     def __init__(self):
@@ -132,5 +136,3 @@ def get_configured_engine():
 
 
     return engine
-
-

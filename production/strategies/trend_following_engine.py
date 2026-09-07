@@ -1,8 +1,11 @@
-import xgboost as xgb
 import numpy as np
 import pandas as pd
-from strategies.base import BaseStrategy
-from quant_lib import FeatureStore as fs
+try:
+    from production.strategies.base import BaseStrategy
+    from bridge.quant_lib import FeatureStore as fs
+except ModuleNotFoundError:
+    from strategies.base import BaseStrategy
+    from quant_lib import FeatureStore as fs
 
 class TrendFollowingEngine(BaseStrategy):
     """
@@ -16,9 +19,10 @@ class TrendFollowingEngine(BaseStrategy):
     """
 
     def load_model(self):
+        import xgboost as xgb
+
         self.model = xgb.Booster()
         self.model.load_model(self.model_path)
-        print(f"   [+] Loaded Trend Brain (Spec v2.1): {self.model_path}")
 
     def get_snapshot(self, context_list, tf_id):
         if not context_list: return None

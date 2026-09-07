@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "frozen_before_download": true,
+  "created_at": "2026-09-07T04:50:00+08:00",
+  "purpose": "Falsify or corroborate the unchanged OANDA-native H3 breakout and RSI-exit rule across a non-cherry-picked panel of additional liquid FX majors.",
+  "instruments": [
+    "GBP_USD",
+    "AUD_USD",
+    "NZD_USD",
+    "USD_CAD",
+    "USD_CHF"
+  ],
+  "history": {
+    "start": "2015-01-01T00:00:00Z",
+    "end": "2026-09-06T00:00:00Z",
+    "source": "OANDA practice REST v20 M15 bid and ask candles"
+  },
+  "frozen_rule": {
+    "signal": "completed UTC-aligned H3 bid candle freshly crosses Bollinger 20/2",
+    "entry": "next H3 executable quote",
+    "stop_loss_h3_atr": 1.5,
+    "take_profit": null,
+    "holding_cap": null,
+    "exit": "at every newly reached +0.5 H3 ATR executable-close rung, exit when the one-sided 5% Student-t test with Newey-West lag-3 standard error rejects direction-aligned mean M15 RSI(14) >= 60 over the latest 30 completed M15 bars",
+    "position_policy": "maximum one open position per instrument",
+    "same_bar_policy": "protective stop first"
+  },
+  "evaluation": {
+    "report_every_instrument": true,
+    "development_years": "2015-2020",
+    "recent_years": "2021-2026",
+    "minimum_instrument_trades": 500,
+    "primary_metrics": [
+      "profit_factor",
+      "net_atr_units",
+      "maximum_drawdown_atr_units",
+      "annual_consistency"
+    ],
+    "panel_success_rule": "At least three of five instruments have full and recent PF above 1.0, the equal-weight panel has full and recent PF at least 1.05 after embedded spread and 0.10 pip slippage per side, and no result is omitted.",
+    "selection_rule": "No instrument may be added to production solely because it passes this inspected panel; any deployment addition still requires orderless forward validation."
+  },
+  "prohibited_during_panel": [
+    "retuning Bollinger, ATR, RSI, checkpoint, stop, or horizon parameters",
+    "dropping an instrument because its result is weak",
+    "training a model on panel outcomes",
+    "changing the success rule after viewing results"
+  ]
+}

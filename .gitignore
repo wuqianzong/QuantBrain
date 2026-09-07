@@ -1,7 +1,12 @@
 .DS_Store
 __pycache__/
 *.py[cod]
+*.dxvk-cache
 .venv/
+.env
+.env.*
+!.env.example
 logs/
+artifacts/
 *.csv
 Live_Inference_Dump.jsonl

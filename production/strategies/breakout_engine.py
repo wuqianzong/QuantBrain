@@ -1,8 +1,12 @@
 import xgboost as xgb
 import numpy as np
 import pandas as pd
-from strategies.base import BaseStrategy
-from quant_lib import FeatureStore as fs
+try:
+    from production.strategies.base import BaseStrategy
+    from bridge.quant_lib import FeatureStore as fs
+except ModuleNotFoundError:
+    from strategies.base import BaseStrategy
+    from quant_lib import FeatureStore as fs
 
 class BreakoutEngine(BaseStrategy):
     """
@@ -15,7 +19,6 @@ class BreakoutEngine(BaseStrategy):
     def load_model(self):
         self.model = xgb.Booster()
         self.model.load_model(self.model_path)
-        print(f"   [+] Loaded Breakout Brain (Prof 6): {self.model_path}")
 
     def get_snapshot(self, context_list, tf_id):
         if not context_list: return None

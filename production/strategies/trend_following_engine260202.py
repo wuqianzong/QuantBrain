@@ -1,4 +1,7 @@
-from strategies.breakout_engine import BreakoutEngine
+try:
+    from production.strategies.breakout_engine import BreakoutEngine
+except ModuleNotFoundError:
+    from strategies.breakout_engine import BreakoutEngine
 import xgboost as xgb
 
 class TrendFollowingEngine(BreakoutEngine):

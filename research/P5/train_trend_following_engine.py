@@ -33,8 +33,8 @@ FEATURE_WHITELIST = [
     'H1_Momentum_Acceleration'       # 动能二阶导数 (加速度衰减)
 ]
 
-# Risk Settings
-RISK_UNIT = 1.0   # SL
+# Risk settings must match TrendFollowingEngine.generate_label and execution.
+RISK_UNIT = 1.5   # SL
 REWARD_UNIT = 2.0 # TP
 
 # --- GOVERNANCE: FREEZE CLAUSE ---

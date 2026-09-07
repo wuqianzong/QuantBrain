@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantbrain"
+version = "0.1.0"
+description = "Broker-neutral quantitative trading brain with MetaTrader and OANDA adapters"
+requires-python = ">=3.10"
+dependencies = [
+    "certifi>=2024.2.2",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "xgboost>=2.0",
+]
+
+[project.optional-dependencies]
+research = ["scikit-learn>=1.3", "scipy>=1.10"]
+
+[project.scripts]
+quantbrain-oanda = "quantbrain.services.oanda_trader:main"
+quantbrain-oanda-h3-shadow = "quantbrain.services.oanda_h3_shadow:main"
+quantbrain-oanda-h3-shadow-report = "quantbrain.services.oanda_h3_shadow_report:main"
+quantbrain-oanda-rule-based = "quantbrain.services.oanda_rule_based_trend:main"
+quantbrain-console = "quantbrain.services.control_console:main"
+quantbrain-log-report = "quantbrain.services.log_report:main"
+
+[tool.setuptools.package-data]
+quantbrain = ["console_static/*"]
+
+[tool.setuptools.packages.find]
+include = ["quantbrain*", "production*", "bridge*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

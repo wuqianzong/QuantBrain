@@ -2,7 +2,10 @@ import socket
 import json
 import os
 import traceback # Added for detailed error tracing
-from inference_engine import get_configured_engine
+try:
+    from production.inference_engine import get_configured_engine
+except ModuleNotFoundError:
+    from inference_engine import get_configured_engine
 
 # Configuration
 HOST = '127.0.0.1'

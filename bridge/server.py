@@ -1,6 +1,9 @@
 import zmq
 import json
-from inference_engine import get_configured_engine
+try:
+    from production.inference_engine import get_configured_engine
+except ModuleNotFoundError:
+    from inference_engine import get_configured_engine
 
 def start_server():
     # Load the Engine (and all strategy models)

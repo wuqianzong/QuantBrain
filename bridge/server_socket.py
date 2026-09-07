@@ -1,7 +1,10 @@
 import socket
 import json
 import struct
-from inference_engine import get_configured_engine
+try:
+    from production.inference_engine import get_configured_engine
+except ModuleNotFoundError:
+    from inference_engine import get_configured_engine
 
 HOST = '127.0.0.1'
 PORT = 5555

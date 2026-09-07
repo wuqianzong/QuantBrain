@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="quantbrain-control-token" content="__CONTROL_TOKEN__">
+  <title>QuantBrain Practice Console</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #eef3ef;
+      --muted: #93a19a;
+      --panel: rgba(20, 29, 26, .88);
+      --line: #314139;
+      --green: #70e0a5;
+      --amber: #f7bd63;
+      --red: #ff817d;
+      --bg: #0b100e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 15% -10%, rgba(70, 177, 119, .20), transparent 35%),
+        radial-gradient(circle at 90% 5%, rgba(205, 156, 75, .12), transparent 28%),
+        var(--bg);
+    }
+    main { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 38px 0 70px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 28px; }
+    .eyebrow { color: var(--green); font-size: 12px; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { margin: 7px 0 4px; font-size: clamp(28px, 4vw, 46px); letter-spacing: -.04em; font-weight: 680; }
+    .subtitle { margin: 0; color: var(--muted); }
+    .practice-badge { border: 1px solid #6b5431; background: #312513; color: var(--amber); padding: 7px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: .08em; }
+    .account {
+      display: grid; grid-template-columns: 1.6fr repeat(4, minmax(100px, .55fr));
+      gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px;
+      background: var(--line); margin-bottom: 22px;
+    }
+    .account > div { background: var(--panel); padding: 19px 20px; min-height: 84px; }
+    .label { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+    .value { margin-top: 7px; font-size: 19px; font-variant-numeric: tabular-nums; }
+    .account-name { font-size: 22px; font-weight: 650; }
+    .account-id { margin-left: 8px; color: var(--muted); font-size: 13px; font-weight: 450; }
+    .notice { display: flex; align-items: center; gap: 10px; padding: 12px 15px; margin-bottom: 24px; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); background: rgba(11,16,14,.55); }
+    .notice strong { color: var(--ink); }
+    .execution-control { margin-left: auto; display: flex; align-items: center; gap: 9px; color: var(--ink); font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 14px rgba(112,224,165,.65); flex: none; }
+    .dot.off { background: var(--amber); box-shadow: none; }
+    .section-head { display: flex; justify-content: space-between; align-items: end; margin: 28px 0 13px; }
+    h2 { margin: 0; font-size: 18px; font-weight: 650; }
+    .refresh { color: var(--muted); font-size: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { position: relative; padding: 19px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); box-shadow: 0 12px 40px rgba(0,0,0,.16); }
+    .card-top { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+    .strategy-name { font-size: 18px; font-weight: 670; }
+    .strategy-type { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .worker { display: inline-flex; align-items: center; gap: 6px; margin: 17px 0; color: var(--muted); font-size: 12px; }
+    .worker .dot { width: 7px; height: 7px; box-shadow: none; }
+    .worker.error { color: var(--red); }
+    .worker.error .dot { background: var(--red); }
+    .toggle { position: relative; width: 46px; height: 25px; flex: none; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; inset: 0; cursor: pointer; background: #38443e; border-radius: 999px; transition: .18s; }
+    .slider:before { content: ""; position: absolute; width: 19px; height: 19px; left: 3px; top: 3px; border-radius: 50%; background: #d7dfdb; transition: .18s; }
+    input:checked + .slider { background: #33885c; }
+    input:checked + .slider:before { transform: translateX(21px); background: white; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .fields.one { grid-template-columns: 1fr; }
+    label.field { color: var(--muted); font-size: 12px; }
+    input[type=number] { width: 100%; margin-top: 5px; padding: 9px 10px; border: 1px solid #3a4a42; border-radius: 8px; background: #0d1411; color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
+    .buttons { display: flex; gap: 8px; margin-top: 15px; }
+    button { border: 0; border-radius: 8px; padding: 9px 12px; cursor: pointer; font: 650 13px/1 inherit; color: #07100b; background: var(--green); }
+    button.secondary { color: var(--ink); background: #2c3832; }
+    button:disabled { opacity: .5; cursor: wait; }
+    .footnote { margin-top: 13px; min-height: 34px; color: var(--muted); font-size: 11px; }
+    .last-result { margin-top: 13px; padding: 10px 11px; min-height: 58px; border: 1px solid #2f4037; border-radius: 9px; background: #0d1411; color: #bdc9c2; font-size: 12px; }
+    .activity-panel { margin-top: 14px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); overflow: hidden; }
+    .activity-head { display:flex; justify-content:space-between; gap:15px; padding:16px 18px; border-bottom:1px solid var(--line); }
+    .activity-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
+    .activity-list { max-height: 420px; overflow:auto; }
+    .activity-empty { padding:22px 18px; color:var(--muted); }
+    .activity-item { display:grid; grid-template-columns:82px 125px 1fr; gap:12px; padding:13px 18px; border-bottom:1px solid rgba(49,65,57,.65); }
+    .activity-item:last-child { border-bottom:0; }
+    .activity-time, .activity-source { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+    .activity-source { text-transform:uppercase; letter-spacing:.05em; }
+    .activity-message { font-size:13px; }
+    .activity-detail { margin-top:4px; color:var(--muted); font-size:11px; }
+    .activity-item.error .activity-message { color:var(--red); }
+    .toast { position: fixed; right: 22px; bottom: 22px; max-width: 380px; padding: 12px 15px; border: 1px solid #40614f; border-radius: 10px; background: #17251e; box-shadow: 0 12px 35px rgba(0,0,0,.35); opacity: 0; transform: translateY(10px); pointer-events: none; transition: .2s; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.bad { border-color: #71413f; background: #2b1918; }
+    @media (max-width: 850px) { .account { grid-template-columns: 1fr 1fr; } .account > div:first-child { grid-column: 1 / -1; } .grid { grid-template-columns: 1fr; } }
+    @media (max-width: 520px) { main { width: min(100% - 22px, 1120px); padding-top: 22px; } header { display: block; } .practice-badge { display: inline-block; margin-top: 14px; } .account { grid-template-columns: 1fr; } .account > div:first-child { grid-column: auto; } .notice { align-items:flex-start; flex-wrap:wrap; } .execution-control { width:100%; margin:5px 0 0; justify-content:flex-end; } .activity-item { grid-template-columns:70px 1fr; } .activity-message { grid-column:1 / -1; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">QuantBrain control room</div>
+        <h1>Strategy Console</h1>
+        <p class="subtitle">Local controls for your OANDA practice portfolio.</p>
+      </div>
+      <div class="practice-badge">PRACTICE ONLY</div>
+    </header>
+
+    <section class="account" aria-label="Current OANDA account">
+      <div><div class="label">Current account</div><div class="value account-name" id="account-name">Connecting…</div></div>
+      <div><div class="label">Balance</div><div class="value" id="balance">—</div></div>
+      <div><div class="label">NAV</div><div class="value" id="nav">—</div></div>
+      <div><div class="label">Open trades</div><div class="value" id="open-trades">—</div></div>
+      <div><div class="label">Pending</div><div class="value" id="pending-orders">—</div></div>
+    </section>
+
+    <div class="notice">
+      <span class="dot" id="mode-dot"></span><span id="mode-text">Checking execution mode…</span>
+      <div class="execution-control">
+        <span>Allow practice orders</span>
+        <label class="toggle"><input id="execution-enabled" type="checkbox"><span class="slider"></span></label>
+        <button id="save-execution">Apply</button>
+      </div>
+    </div>
+
+    <div class="section-head"><h2>Strategies</h2><span class="refresh" id="refreshed">Waiting for status</span></div>
+    <section class="grid">
+      <article class="card" data-strategy="profile_1" data-worker="rule_based">
+        <div class="card-top"><div><div class="strategy-name">Profile 1</div><div class="strategy-type">Rule-based · uptrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
+        <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
+        <div class="fields">
+          <label class="field">Base units<input name="units" type="number" min="1" max="1000000" step="1"></label>
+          <label class="field">Risk multiplier<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
+        </div>
+        <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
+        <div class="last-result">No completed cycle recorded yet.</div>
+        <div class="footnote">Turning off blocks new entries. Existing positions continue using the 73834 exit family.</div>
+      </article>
+
+      <article class="card" data-strategy="profile_2" data-worker="rule_based">
+        <div class="card-top"><div><div class="strategy-name">Profile 2</div><div class="strategy-type">Rule-based · downtrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
+        <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
+        <div class="fields">
+          <label class="field">Base units<input name="units" type="number" min="1" max="1000000" step="1"></label>
+          <label class="field">Risk multiplier<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
+        </div>
+        <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
+        <div class="last-result">No completed cycle recorded yet.</div>
+        <div class="footnote">Turning off cancels its pending entry orders and keeps the 63834 exit protection active.</div>
+      </article>
+
+      <article class="card" data-strategy="profile_5_h3_shadow" data-worker="profile_5_h3_shadow">
+        <div class="card-top"><div><div class="strategy-name">Profile 5 H3</div><div class="strategy-type">Forward shadow · no broker orders</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
+        <div class="worker"><span class="dot"></span><span class="worker-text">Paused</span></div>
+        <div class="fields one">
+          <label class="field">Check every (seconds)<input name="poll_seconds" type="number" min="60" max="3600" step="30"></label>
+        </div>
+        <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
+        <div class="last-result">No completed cycle recorded yet.</div>
+        <div class="footnote">Paper tracking only. This strategy has no order-submission path.</div>
+      </article>
+    </section>
+
+    <div class="section-head"><h2>Live activity</h2><span class="refresh">Newest first</span></div>
+    <section class="activity-panel">
+      <div class="activity-head"><div><strong>Strategy and exit-engine activity</strong><p>Recent cycles are also written to the structured system log.</p></div></div>
+      <div class="activity-list"><div class="activity-empty">Waiting for the next strategy cycle…</div></div>
+    </section>
+  </main>
+  <div class="toast" role="status"></div>
+  <script>
+    if (window.location.protocol === 'file:') {
+      document.querySelector('main').innerHTML = `
+        <header>
+          <div>
+            <div class="eyebrow">QuantBrain control room</div>
+            <h1>Start the console first</h1>
+            <p class="subtitle">This page needs its local Python service. It cannot run as a file opened directly from Finder.</p>
+          </div>
+          <div class="practice-badge">PRACTICE ONLY</div>
+        </header>
+        <section class="card" style="max-width:680px">
+          <div class="strategy-name">Use the Mac launcher</div>
+          <p class="footnote" style="font-size:14px;min-height:0">Double-click <strong>Start QuantBrain Console.command</strong> in the project folder. It starts the protected backend and opens the correct address automatically.</p>
+          <p class="footnote" style="font-size:14px;min-height:0">Or start it from Terminal, then open <strong>http://127.0.0.1:8765</strong>.</p>
+        </section>`;
+      document.querySelector('.toast').remove();
+    } else {
+    const token = document.querySelector('meta[name="quantbrain-control-token"]').content;
+    const cards = [...document.querySelectorAll('.card')];
+    let firstLoad = true;
+    const toast = (message, bad=false) => {
+      const el = document.querySelector('.toast'); el.textContent = message;
+      el.className = `toast show${bad ? ' bad' : ''}`;
+      clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => el.className='toast', 3000);
+    };
+    const money = (value, currency) => value == null ? '—' : new Intl.NumberFormat(undefined, {style:'currency', currency:currency || 'USD'}).format(Number(value));
+    const outcomeText = status => ({
+      ENTRY_DISABLED: 'Entry is switched off.',
+      CRITERIA_NOT_MET: 'Entry criteria were not met.',
+      ENTRY_BLOCKED: 'A valid candidate was blocked by the frequency or exposure safeguard.',
+      ENTRY_ACTION_CREATED: 'An entry action was created.'
+    })[status] || 'No entry outcome recorded.';
+    const renderActivity = items => {
+      const list = document.querySelector('.activity-list');
+      list.replaceChildren();
+      if (!items.length) {
+        const empty=document.createElement('div'); empty.className='activity-empty';
+        empty.textContent='Waiting for the next strategy cycle…'; list.appendChild(empty); return;
+      }
+      items.forEach(item => {
+        const row=document.createElement('div'); row.className=`activity-item${item.level === 'ERROR' ? ' error' : ''}`;
+        const time=document.createElement('div'); time.className='activity-time'; time.textContent=new Date(item.timestamp).toLocaleTimeString();
+        const source=document.createElement('div'); source.className='activity-source'; source.textContent=item.source.replaceAll('_',' ');
+        const content=document.createElement('div');
+        const message=document.createElement('div'); message.className='activity-message'; message.textContent=item.message; content.appendChild(message);
+        const detailParts=[];
+        if (item.details?.scope) detailParts.push(`scope ${item.details.scope}`);
+        if (item.details?.quote_time) detailParts.push(`market ${new Date(item.details.quote_time).toLocaleString()}`);
+        if (item.details?.actions?.length) detailParts.push(item.details.actions.map(action => `${action.kind}${action.reason ? `: ${action.reason}` : ''}`).join(', '));
+        if (detailParts.length) { const detail=document.createElement('div'); detail.className='activity-detail'; detail.textContent=detailParts.join(' · '); content.appendChild(detail); }
+        row.append(time,source,content); list.appendChild(row);
+      });
+    };
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/status', {cache:'no-store'});
+        if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+        const data = await response.json(), account = data.account;
+        const accountName = document.querySelector('#account-name');
+        accountName.textContent = account.name;
+        const accountId = document.createElement('span');
+        accountId.className = 'account-id'; accountId.textContent = account.account_id;
+        accountName.appendChild(accountId);
+        document.querySelector('#balance').textContent = money(account.balance, account.currency);
+        document.querySelector('#nav').textContent = money(account.nav, account.currency);
+        document.querySelector('#open-trades').textContent = account.open_trade_count ?? '—';
+        document.querySelector('#pending-orders').textContent = account.pending_order_count ?? '—';
+        const mode = document.querySelector('#mode-text'), dot = document.querySelector('#mode-dot');
+        mode.textContent = !account.connected
+          ? `Connection problem. ${account.error || ''}`
+          : account.orders_enabled
+            ? 'Practice execution enabled. Approved signals can place mock-account orders.'
+            : 'Observation mode. Signals run, but mock-account orders are disabled in the environment.';
+        dot.className = account.connected && account.orders_enabled ? 'dot' : 'dot off';
+        if (!document.querySelector('#execution-enabled').matches(':focus')) {
+          document.querySelector('#execution-enabled').checked = data.control.practice_execution_enabled;
+        }
+        cards.forEach(card => {
+          const id = card.dataset.strategy, config = data.control.strategies[id], worker = data.workers[card.dataset.worker];
+          if (firstLoad || !card.matches(':focus-within')) {
+            card.querySelector('.enabled').checked = config.enabled;
+            Object.entries(config.parameters).forEach(([name, value]) => { const input=card.querySelector(`[name="${name}"]`); if(input) input.value=value; });
+          }
+          const status = card.querySelector('.worker'), statusText = card.querySelector('.worker-text');
+          status.className = `worker${worker.state === 'ERROR' ? ' error' : ''}`;
+          const modeLabel = id === 'profile_5_h3_shadow'
+            ? `SHADOW ${config.enabled ? 'ON' : 'OFF'}`
+            : `ENTRY ${config.enabled ? 'ON' : 'OFF'}`;
+          statusText.textContent = worker.state === 'ERROR'
+            ? `${modeLabel} · WORKER ERROR: ${worker.last_error}`
+            : `${modeLabel} · WORKER ${worker.state.replaceAll('_',' ')}`;
+          card.querySelector('.run').disabled = !config.enabled;
+          const result = card.querySelector('.last-result');
+          if (id === 'profile_5_h3_shadow') {
+            const latest = worker.last_result;
+            result.textContent = latest
+              ? `Last cycle: ${Object.keys(latest.instruments || {}).length} markets checked, ${latest.checkpoints ?? 0} checkpoints, ${latest.closed_trades ?? 0} total closed paper trades.`
+              : 'No completed shadow cycle recorded yet.';
+          } else {
+            const latest = worker.last_result;
+            const entry = latest?.entry_results?.[id];
+            const risk = latest?.risk_management;
+            result.textContent = latest
+              ? `Last cycle: ${outcomeText(entry?.status)} Exit engine checked ${risk?.open_positions_checked ?? 0} open position(s) and created ${risk?.exit_actions_created ?? 0} adjustment(s).`
+              : 'No completed rule cycle recorded yet.';
+          }
+        });
+        renderActivity(data.activity || []);
+        document.querySelector('#refreshed').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        firstLoad = false;
+      } catch (error) { toast(error.message, true); }
+    };
+    cards.forEach(card => {
+      card.querySelector('.save').addEventListener('click', async event => {
+        const button=event.currentTarget, parameters={};
+        card.querySelectorAll('input[type=number]').forEach(input => parameters[input.name]=Number(input.value));
+        button.disabled=true;
+        try {
+          const response=await fetch(`/api/strategies/${card.dataset.strategy}`, {method:'PATCH', headers:{'Content-Type':'application/json','X-QuantBrain-Control-Token':token}, body:JSON.stringify({parameters})});
+          const body=await response.json(); if(!response.ok) throw new Error(body.error || 'Save failed');
+          toast('Strategy controls saved'); await refresh();
+        } catch(error) { toast(error.message, true); } finally { button.disabled=false; }
+      });
+      card.querySelector('.enabled').addEventListener('change', async event => {
+        const toggle = event.currentTarget;
+        const requested = toggle.checked;
+        toggle.disabled = true;
+        try {
+          const response = await fetch(`/api/strategies/${card.dataset.strategy}`, {
+            method: 'PATCH',
+            headers: {'Content-Type':'application/json','X-QuantBrain-Control-Token':token},
+            body: JSON.stringify({enabled: requested})
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error || 'Strategy update failed');
+          toast(`${card.querySelector('.strategy-name').textContent} ${requested ? 'enabled' : 'disabled'}`);
+          await refresh();
+        } catch (error) {
+          toggle.checked = !requested;
+          toast(error.message, true);
+        } finally { toggle.disabled = false; }
+      });
+      card.querySelector('.run').addEventListener('click', async event => {
+        const button=event.currentTarget, group=card.dataset.worker; button.disabled=true;
+        try {
+          const response=await fetch(`/api/run/${group}`, {method:'POST', headers:{'Content-Type':'application/json','X-QuantBrain-Control-Token':token}, body:'{}'});
+          const body=await response.json(); if(!response.ok) throw new Error(body.error || 'Run request failed');
+          toast('Cycle scheduled'); setTimeout(refresh, 700);
+        } catch(error) { toast(error.message, true); } finally { button.disabled=false; }
+      });
+    });
+    document.querySelector('#save-execution').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      const enabled = document.querySelector('#execution-enabled').checked;
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/execution', {
+          method: 'PATCH',
+          headers: {'Content-Type':'application/json','X-QuantBrain-Control-Token':token},
+          body: JSON.stringify({enabled})
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Execution update failed');
+        toast(enabled ? 'Practice order execution enabled' : 'Practice order execution disabled');
+        await refresh();
+      } catch (error) { toast(error.message, true); }
+      finally { button.disabled = false; }
+    });
+    refresh(); setInterval(refresh, 5000);
+    }
+  </script>
+</body>
+</html>

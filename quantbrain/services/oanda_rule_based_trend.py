@@ -1,0 +1,525 @@
+"""OANDA runtime for the legacy Profile 1/2 entries and shared trend exits.
+
+The strategy calculations are broker-neutral.  This module owns OANDA data,
+identity, order lifecycle, persistent crossover/profit state, and dry-run
+safety.  It intentionally preserves the MetaTrader H4 frequency clock and
+legacy USD-profit thresholds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Mapping, Protocol, Sequence
+
+from quantbrain.brokers.oanda import OandaBroker, OandaConfig
+from quantbrain.domain import Candle, OrderIntent, OrderSide, OrderType, Quote
+from quantbrain.market.snapshots import QuantBrainSnapshotBuilder
+from quantbrain.observability import configure_logging, log_event, logging_settings_from_environment
+from quantbrain.strategies.rule_based_trend import (
+    MacdCross,
+    RuleBasedEntryDecision,
+    RuleBasedTrendContext,
+    RuleBasedTrendEntries,
+    current_macd_cross,
+    infer_recent_trend,
+    select_legacy_scope,
+)
+from quantbrain.strategies.rule_based_trend_exits import (
+    DowntrendExitFamily,
+    ExitFamilyContext,
+    ManagedPosition,
+    SellProfitTrack,
+    UptrendExitFamily,
+)
+
+
+LOGGER = logging.getLogger("quantbrain.oanda_rule_based_trend")
+STATE_VERSION = 1
+STRATEGY_TAGS = {1: "oanda_rule_profile_1", 2: "oanda_rule_profile_2"}
+MAGIC_TO_PROFILE = {73834: 1, 63834: 2}
+
+
+class RuleBasedBroker(Protocol):
+    config: Any
+
+    def get_candles(self, instrument: str, granularity: str, count: int, price: str = "M") -> Sequence[Candle]: ...
+    def get_quote(self, instrument: str) -> Quote: ...
+    def get_open_trades(self) -> list[Mapping[str, Any]]: ...
+    def get_pending_orders(self) -> list[Mapping[str, Any]]: ...
+    def get_pricing_context(self, instruments: Sequence[str]) -> Mapping[str, Any]: ...
+    def get_account_instruments(self, instruments: Sequence[str]) -> list[Mapping[str, Any]]: ...
+    def get_account_summary(self) -> Mapping[str, Any]: ...
+    def submit_order(self, intent: OrderIntent): ...
+    def replace_trade_orders(self, trade_id: str, stop_loss: float, take_profit: float | None): ...
+    def close_trade(self, trade_id: str): ...
+    def cancel_order(self, order_id: str): ...
+
+
+@dataclass(frozen=True)
+class RuleBasedOandaSettings:
+    instrument: str = "EUR_USD"
+    units: float = 1000.0
+    risk_multiplier: float = 1.0
+    candle_count: int = 1500
+    candle_price: str = "B"
+    poll_seconds: float = 60.0
+    state_path: Path = Path("logs/oanda_rule_based_state.json")
+    enabled_profiles: tuple[int, ...] = (1, 2)
+    profile_1_units: float | None = None
+    profile_2_units: float | None = None
+    profile_1_risk_multiplier: float | None = None
+    profile_2_risk_multiplier: float | None = None
+
+    def __post_init__(self) -> None:
+        if not self.instrument or self.units <= 0 or self.risk_multiplier <= 0:
+            raise ValueError("instrument, units, and risk multiplier must be positive")
+        if self.candle_count < 260 or self.candle_count > 5000:
+            raise ValueError("candle_count must be between 260 and 5000")
+        if self.candle_price not in {"M", "B", "A"}:
+            raise ValueError("candle_price must be M, B, or A")
+        if self.poll_seconds <= 0:
+            raise ValueError("poll_seconds must be positive")
+        if len(set(self.enabled_profiles)) != len(self.enabled_profiles) or any(
+            profile not in {1, 2} for profile in self.enabled_profiles
+        ):
+            raise ValueError("enabled_profiles may contain only Profile 1 and Profile 2")
+        for name, value in (
+            ("profile_1_units", self.profile_1_units),
+            ("profile_2_units", self.profile_2_units),
+        ):
+            if value is not None and value <= 0:
+                raise ValueError(f"{name} must be positive")
+        for name, value in (
+            ("profile_1_risk_multiplier", self.profile_1_risk_multiplier),
+            ("profile_2_risk_multiplier", self.profile_2_risk_multiplier),
+        ):
+            if value is not None and value <= 0:
+                raise ValueError(f"{name} must be positive")
+
+    def units_for_profile(self, profile: int) -> float:
+        override = self.profile_1_units if profile == 1 else self.profile_2_units
+        return float(self.units if override is None else override)
+
+    def risk_for_profile(self, profile: int) -> float:
+        override = (
+            self.profile_1_risk_multiplier
+            if profile == 1
+            else self.profile_2_risk_multiplier
+        )
+        return float(self.risk_multiplier if override is None else override)
+
+
+class RuleBasedStateStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return {
+                "schema_version": STATE_VERSION,
+                "macd_cross": {"M5": MacdCross.UNCERTAIN.value, "M15": MacdCross.UNCERTAIN.value},
+                "trades": {},
+                "last_exit_h4_bar": {},
+            }
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        if payload.get("schema_version") != STATE_VERSION:
+            raise ValueError("unsupported rule-based state schema")
+        return payload
+
+    def save(self, payload: Mapping[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        temporary.replace(self.path)
+
+
+class OandaRuleBasedTrendTrader:
+    def __init__(self, broker: RuleBasedBroker, settings: RuleBasedOandaSettings | None = None) -> None:
+        self.broker = broker
+        self.settings = settings or RuleBasedOandaSettings()
+        self.builder = QuantBrainSnapshotBuilder()
+        self.entries = RuleBasedTrendEntries()
+        self.uptrend_exit = UptrendExitFamily()
+        self.downtrend_exit = DowntrendExitFamily()
+        self.store = RuleBasedStateStore(self.settings.state_path)
+        self._display_precision: int | None = None
+        self._hedging_enabled: bool | None = None
+
+    def run_once(self) -> Mapping[str, Any]:
+        cycle_id = uuid.uuid4().hex
+        market = self._market_context()
+        state = self.store.load()
+        state_changed = False
+        actions: list[dict[str, Any]] = []
+        entry_results: dict[str, dict[str, Any]] = {
+            "profile_1": {"status": "ENTRY_DISABLED"},
+            "profile_2": {"status": "ENTRY_DISABLED"},
+        }
+
+        for timeframe, snapshot in (("M5", market["M5"]), ("M15", market["M15"])):
+            previous = MacdCross(state["macd_cross"].get(timeframe, MacdCross.UNCERTAIN.value))
+            updated = current_macd_cross(snapshot, previous)
+            if updated is not previous:
+                state["macd_cross"][timeframe] = updated.value
+                state_changed = True
+
+        open_trades = self.broker.get_open_trades()
+        pending_orders = self.broker.get_pending_orders()
+        disabled_actions = self._cancel_disabled_pending_orders(pending_orders)
+        actions.extend(disabled_actions)
+        cancelled_ids = {item["order_id"] for item in disabled_actions}
+        pending_orders = [
+            item for item in pending_orders if str(item.get("id")) not in cancelled_ids
+        ]
+        conversion = self._usd_to_home_conversion()
+        exit_actions, exits_changed = self._manage_exits(state, open_trades, market, conversion)
+        actions.extend(exit_actions)
+        state_changed = state_changed or exits_changed
+
+        context = RuleBasedTrendContext(
+            trade=market["M5"],
+            compared=market["M15"],
+            scope=market[market["scope"]],
+            trend=market["H4"],
+            recent_trend=infer_recent_trend(market["M5"]),
+            trade_macd_cross=MacdCross(state["macd_cross"]["M5"]),
+            compared_macd_cross=MacdCross(state["macd_cross"]["M15"]),
+        )
+        quote = market["quote"]
+        h4_bar = market["H4"]["candles"][-1]["time"]
+        for profile, evaluator in ((1, self.entries.profile1), (2, self.entries.profile2)):
+            if profile not in self.settings.enabled_profiles:
+                continue
+            decision = evaluator(context, quote)
+            key = f"profile_{profile}"
+            if decision is None:
+                entry_results[key] = {"status": "CRITERIA_NOT_MET"}
+                continue
+            if self._frequency_blocked(decision, h4_bar, open_trades, pending_orders, state):
+                entry_results[key] = {
+                    "status": "ENTRY_BLOCKED",
+                    "reason": "frequency_or_existing_exposure_safeguard",
+                    "side": decision.side.value,
+                }
+                continue
+            action = self._submit_entry(decision, h4_bar)
+            actions.append(action)
+            entry_results[key] = {
+                "status": "ENTRY_ACTION_CREATED",
+                "side": decision.side.value,
+                "order_type": decision.order_type.value,
+                "dry_run": bool(action.get("dry_run", False)),
+                "accepted": action.get("accepted"),
+            }
+
+        if state_changed:
+            self.store.save(state)
+        result = {
+            "cycle_id": cycle_id,
+            "scope": market["scope"],
+            "enabled_profiles": list(self.settings.enabled_profiles),
+            "instrument": self.settings.instrument,
+            "quote_time": quote.time,
+            "entry_results": entry_results,
+            "risk_management": {
+                "open_positions_checked": sum(
+                    1 for item in open_trades if _trade_identity(item) is not None
+                ),
+                "pending_entries_observed": sum(
+                    1 for item in pending_orders if _trade_identity(item) is not None
+                ),
+                "exit_actions_created": sum(
+                    1 for item in actions if str(item.get("kind", "")).startswith("EXIT_")
+                ),
+                "pending_cancellations": sum(
+                    1 for item in actions if item.get("kind") == "PENDING_CANCEL"
+                ),
+            },
+            "actions": actions,
+        }
+        log_event(LOGGER, logging.INFO, "rule_based.cycle.completed", **result)
+        return result
+
+    def _cancel_disabled_pending_orders(
+        self, pending_orders: Sequence[Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        actions: list[dict[str, Any]] = []
+        for order in pending_orders:
+            identity = _trade_identity(order)
+            if identity is None:
+                continue
+            order_id, magic = identity
+            profile = MAGIC_TO_PROFILE[magic]
+            if profile in self.settings.enabled_profiles:
+                continue
+            action = {
+                "kind": "PENDING_CANCEL",
+                "order_id": order_id,
+                "profile": profile,
+                "reason": "strategy_entries_disabled",
+            }
+            if self.broker.config.allow_order_submission:
+                self.broker.cancel_order(order_id)
+                action["cancelled"] = True
+            else:
+                action["dry_run"] = True
+            actions.append(action)
+        return actions
+
+    def _market_context(self) -> dict[str, Any]:
+        candles = {
+            timeframe: list(self.broker.get_candles(
+                self.settings.instrument, timeframe, self.settings.candle_count, self.settings.candle_price
+            ))
+            for timeframe in ("M5", "M15", "M30", "H4")
+        }
+        scope = select_legacy_scope(candles["M30"], candles["H4"])
+        snapshots = {timeframe: self.builder.build(series, timeframe) for timeframe, series in candles.items()}
+        return {**snapshots, "scope": scope, "quote": self.broker.get_quote(self.settings.instrument)}
+
+    def _manage_exits(
+        self,
+        state: dict[str, Any],
+        open_trades: Sequence[Mapping[str, Any]],
+        market: Mapping[str, Any],
+        usd_to_home: tuple[float, float],
+    ) -> tuple[list[dict[str, Any]], bool]:
+        actions: list[dict[str, Any]] = []
+        changed = False
+        active_ids: set[str] = set()
+        quote: Quote = market["quote"]
+        for trade in open_trades:
+            identity = _trade_identity(trade)
+            if identity is None:
+                continue
+            trade_id, magic = identity
+            active_ids.add(trade_id)
+            if trade_id not in state["trades"]:
+                state["trades"][trade_id] = {"legacy_magic": magic, "max_profit": 0.0, "max_loss": 0.0}
+                changed = True
+            stored = state["trades"][trade_id]
+            current_units = float(trade.get("currentUnits", 0.0))
+            side = OrderSide.BUY if current_units > 0 else OrderSide.SELL
+            profit_home = float(trade.get("unrealizedPL", 0.0))
+            gain_conversion, loss_conversion = usd_to_home
+            profit_usd = profit_home / (gain_conversion if profit_home >= 0 else loss_conversion)
+            position = ManagedPosition(
+                position_id=trade_id,
+                instrument=str(trade.get("instrument", self.settings.instrument)),
+                side=side,
+                legacy_magic=magic,
+                entry_price=float(trade["price"]),
+                current_price=quote.bid,  # The MQL5 rule uses SYMBOL_BID for both sides.
+                profit_account_currency=profit_usd,
+                stop_loss=_dependent_price(trade, "stopLossOrder"),
+                take_profit=_dependent_price(trade, "takeProfitOrder"),
+                h4_bars_open=_h4_bars_open(str(trade["openTime"]), market["H4"]["candles"]),
+            )
+            profile = MAGIC_TO_PROFILE[magic]
+            context = ExitFamilyContext(
+                market["M5"],
+                market["M15"],
+                market[market["scope"]],
+                market["H4"],
+                self.settings.risk_for_profile(profile),
+            )
+            if magic == 73834:
+                decision = self.uptrend_exit.evaluate(position, context)
+            else:
+                track = SellProfitTrack(float(stored["max_profit"]), float(stored["max_loss"]))
+                decision, track = self.downtrend_exit.evaluate(position, context, track)
+                if (stored["max_profit"], stored["max_loss"]) != (track.maximum_profit_units, track.maximum_loss_units):
+                    stored["max_profit"] = track.maximum_profit_units
+                    stored["max_loss"] = track.maximum_loss_units
+                    changed = True
+            if decision is None:
+                continue
+            action = {"kind": "EXIT_CLOSE" if decision.close_immediately else "EXIT_REPLACE", "trade_id": trade_id, "reason": decision.reason, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
+            if self.broker.config.allow_order_submission:
+                if decision.close_immediately:
+                    self.broker.close_trade(trade_id)
+                    state["last_exit_h4_bar"][str(magic)] = market["H4"]["candles"][-1]["time"]
+                else:
+                    self.broker.replace_trade_orders(
+                        trade_id,
+                        self._round_price(decision.stop_loss),
+                        self._round_price(decision.take_profit),
+                    )
+            else:
+                action["dry_run"] = True
+            actions.append(action)
+        stale = set(state["trades"]) - active_ids
+        for trade_id in stale:
+            magic = int(state["trades"][trade_id]["legacy_magic"])
+            state["last_exit_h4_bar"][str(magic)] = market["H4"]["candles"][-1]["time"]
+            del state["trades"][trade_id]
+            changed = True
+        return actions, changed
+
+    def _frequency_blocked(
+        self,
+        decision: RuleBasedEntryDecision,
+        h4_bar: str,
+        trades: Sequence[Mapping[str, Any]],
+        orders: Sequence[Mapping[str, Any]],
+        state: Mapping[str, Any],
+    ) -> bool:
+        magic = decision.legacy_magic
+        if state["last_exit_h4_bar"].get(str(magic)) == h4_bar:
+            return True
+        for item in (*trades, *orders):
+            identity = _trade_identity(item)
+            timestamp = item.get("openTime", item.get("createTime", ""))
+            if identity:
+                if not self._account_hedging_enabled():
+                    return True
+                if identity[1] == magic and str(timestamp) >= h4_bar:
+                    return True
+        return False
+
+    def _submit_entry(self, decision: RuleBasedEntryDecision, h4_bar: str) -> dict[str, Any]:
+        stamp = re.sub(r"[^0-9]", "", h4_bar)[:12]
+        client_id = f"qb-rbt-p{decision.profile}-{stamp}"
+        expires = datetime.now(timezone.utc) + timedelta(minutes=decision.expiration_minutes)
+        intent = OrderIntent(
+            strategy_id=STRATEGY_TAGS[decision.profile],
+            instrument=self.settings.instrument,
+            side=decision.side,
+            units=(
+                self.settings.units_for_profile(decision.profile)
+                * self.settings.risk_for_profile(decision.profile)
+            ),
+            stop_loss=self._round_price(decision.stop_loss),
+            take_profit=self._round_price(decision.take_profit),
+            client_order_id=client_id,
+            order_type=OrderType(decision.order_type.value),
+            price=self._round_price(decision.entry_price) if decision.order_type.value == "LIMIT" else None,
+            gtd_time=expires.isoformat().replace("+00:00", "Z") if decision.order_type.value == "LIMIT" else None,
+            metadata={"legacy_magic": decision.legacy_magic, "profile": decision.profile},
+        )
+        action = {"kind": "ENTRY", "profile": decision.profile, "side": decision.side.value, "order_type": decision.order_type.value, "client_order_id": client_id, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
+        if self.broker.config.allow_order_submission:
+            execution = self.broker.submit_order(intent)
+            action.update({"accepted": execution.accepted, "broker_order_id": execution.broker_order_id})
+        else:
+            action["dry_run"] = True
+        return action
+
+    def _round_price(self, price: float | None) -> float | None:
+        if price is None:
+            return None
+        if self._display_precision is None:
+            instruments = self.broker.get_account_instruments([self.settings.instrument])
+            if not instruments or instruments[0].get("displayPrecision") is None:
+                raise ValueError("OANDA instrument metadata lacks displayPrecision")
+            self._display_precision = int(instruments[0]["displayPrecision"])
+        return round(float(price), self._display_precision)
+
+    def _account_hedging_enabled(self) -> bool:
+        if self._hedging_enabled is None:
+            self._hedging_enabled = bool(self.broker.get_account_summary().get("hedgingEnabled", False))
+        return self._hedging_enabled
+
+    def _usd_to_home_conversion(self) -> tuple[float, float]:
+        payload = self.broker.get_pricing_context([self.settings.instrument])
+        for item in payload.get("homeConversions", []):
+            if item.get("currency") == "USD":
+                fallback = float(item.get("positionValue", 0.0))
+                gain = float(item.get("accountGain", fallback))
+                loss = float(item.get("accountLoss", fallback))
+                if gain > 0 and loss > 0:
+                    return gain, loss
+        raise ValueError("OANDA pricing context lacks USD-to-home conversion")
+
+    def run_forever(self) -> None:
+        while True:
+            try:
+                self.run_once()
+            except Exception as exc:
+                log_event(LOGGER, logging.ERROR, "rule_based.cycle.failed", exc_info=True, error_type=type(exc).__name__, error=str(exc))
+            time.sleep(self.settings.poll_seconds)
+
+
+def _trade_identity(item: Mapping[str, Any]) -> tuple[str, int] | None:
+    extensions = item.get("clientExtensions", {})
+    if not isinstance(extensions, Mapping):
+        return None
+    match = re.search(r"(?:^|\|)m=(73834|63834)(?:\||$)", str(extensions.get("comment", "")))
+    if not match:
+        tag = str(extensions.get("tag", ""))
+        magic = 73834 if tag == STRATEGY_TAGS[1] else (63834 if tag == STRATEGY_TAGS[2] else None)
+    else:
+        magic = int(match.group(1))
+    identifier = item.get("id")
+    return (str(identifier), int(magic)) if identifier is not None and magic is not None else None
+
+
+def _dependent_price(trade: Mapping[str, Any], field: str) -> float:
+    order = trade.get(field, {})
+    if isinstance(order, Mapping) and order.get("price") is not None:
+        return float(order["price"])
+    return 0.0
+
+
+def _parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _h4_bars_open(opened_at: str, h4_candles: Sequence[Mapping[str, Any]]) -> int:
+    opened = _parse_time(opened_at)
+    starts = [_parse_time(str(candle["time"])) for candle in h4_candles]
+    if not starts:
+        raise ValueError("H4 candle history is required to calculate position age")
+    opened_index = bisect.bisect_right(starts, opened) - 1
+    if opened_index < 0:
+        return len(starts) - 1
+    return max(0, len(starts) - 1 - opened_index)
+
+
+def build_from_environment() -> OandaRuleBasedTrendTrader:
+    account_id = os.getenv("OANDA_ACCOUNT_ID", "").strip()
+    api_token = os.getenv("OANDA_API_TOKEN", "").strip()
+    if not account_id or not api_token:
+        raise ValueError("OANDA_ACCOUNT_ID and OANDA_API_TOKEN are required")
+    allow_orders = os.getenv("QB_ENABLE_ORDER_SUBMISSION", "false").strip().lower() in {"1", "true", "yes", "on"}
+    environment = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
+    if environment == "live" and allow_orders and os.getenv("QB_LIVE_TRADING_CONFIRMATION") != "I_UNDERSTAND_LIVE_ORDERS":
+        raise ValueError("live order submission requires QB_LIVE_TRADING_CONFIRMATION")
+    broker = OandaBroker(OandaConfig(account_id, api_token, environment, allow_orders, float(os.getenv("QB_OANDA_TIMEOUT_SECONDS", "15"))))
+    settings = RuleBasedOandaSettings(
+        instrument=os.getenv("QB_RULE_INSTRUMENT", "EUR_USD").strip(),
+        units=float(os.getenv("QB_RULE_UNITS", "1000")),
+        risk_multiplier=float(os.getenv("QB_RULE_RISK_MULTIPLIER", "1")),
+        candle_count=int(os.getenv("QB_RULE_CANDLE_COUNT", "1500")),
+        candle_price=os.getenv("QB_RULE_CANDLE_PRICE", "B").strip().upper(),
+        poll_seconds=float(os.getenv("QB_RULE_POLL_SECONDS", "60")),
+        state_path=Path(os.getenv("QB_RULE_STATE_PATH", "logs/oanda_rule_based_state.json")),
+    )
+    return OandaRuleBasedTrendTrader(broker, settings)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true")
+    args = parser.parse_args()
+    configure_logging(**logging_settings_from_environment())
+    trader = build_from_environment()
+    if args.once:
+        trader.run_once()
+    else:
+        trader.run_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

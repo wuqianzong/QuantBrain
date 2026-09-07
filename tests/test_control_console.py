@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from quantbrain.brokers.oanda import OandaConfig
+from quantbrain.control import StrategyControlStore
+from quantbrain.services.control_console import (
+    ConsoleApplication,
+    PracticeStrategySupervisor,
+    STATIC_DIR,
+    STATIC_DIR,
+    _masked_account_id,
+    _validate_loopback,
+)
+from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings
+from quantbrain.services.oanda_rule_based_trend import RuleBasedOandaSettings
+
+
+class FakeBroker:
+    def __init__(self, allow_orders: bool) -> None:
+        self.config = OandaConfig(
+            account_id="001-999-1234567-001",
+            api_token="not-a-real-token",
+            environment="practice",
+            allow_order_submission=allow_orders,
+        )
+
+    def get_account_summary(self):
+        return {
+            "alias": "QuantBrain Mock",
+            "currency": "USD",
+            "balance": "100000.00",
+            "NAV": "100123.45",
+            "unrealizedPL": "123.45",
+            "openTradeCount": 2,
+            "pendingOrderCount": 1,
+            "hedgingEnabled": False,
+        }
+
+
+class ControlConsoleTests(unittest.TestCase):
+    def test_account_status_names_and_masks_practice_account(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = FakeBroker(True)
+            shadow = FakeBroker(False)
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                shadow,  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            account = supervisor.account_status()
+        self.assertEqual(account["name"], "QuantBrain Mock")
+        self.assertEqual(account["account_id"], "••••-001"[-8:])
+        self.assertEqual(account["environment"], "PRACTICE")
+        self.assertFalse(account["orders_enabled"])
+
+    def test_console_update_wakes_validated_store(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            app = ConsoleApplication(supervisor, token="test-token")
+            state = app.update_strategy(
+                "profile_2", {"enabled": True, "parameters": {"units": 2000}}
+            )
+        self.assertTrue(state["strategies"]["profile_2"]["enabled"])
+        self.assertEqual(state["strategies"]["profile_2"]["parameters"]["units"], 2000)
+
+    def test_execution_switch_updates_store_and_practice_broker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = FakeBroker(False)
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            app = ConsoleApplication(supervisor, token="test-token")
+            state = app.set_practice_execution({"enabled": True})
+        self.assertTrue(state["practice_execution_enabled"])
+        self.assertTrue(broker.config.allow_order_submission)
+
+    def test_console_rejects_non_loopback_bind(self) -> None:
+        _validate_loopback("127.0.0.1")
+        _validate_loopback("::1")
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            _validate_loopback("0.0.0.0")
+
+    def test_account_mask_never_returns_long_identifier(self) -> None:
+        self.assertEqual(_masked_account_id("123456789"), "••••6789")
+
+    def test_strategy_switches_save_immediately_and_run_does_not_enable(self) -> None:
+        source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn("addEventListener('change'", source)
+        self.assertIn("JSON.stringify({enabled: requested})", source)
+        self.assertIn("Save parameters", source)
+        self.assertIn("Live activity", source)
+        self.assertIn("`ENTRY ${config.enabled ? 'ON' : 'OFF'}`", source)
+        self.assertIn("Exit engine checked", source)
+        self.assertNotIn("JSON.stringify({enabled:card.querySelector", source)
+
+    def test_supervisor_activity_feed_summarizes_rule_outcome(self) -> None:
+        result = {
+            "scope": "H4",
+            "instrument": "EUR_USD",
+            "quote_time": "2026-09-07T06:00:00Z",
+            "entry_results": {
+                "profile_1": {"status": "CRITERIA_NOT_MET"},
+                "profile_2": {"status": "ENTRY_DISABLED"},
+            },
+            "risk_management": {"open_positions_checked": 1},
+            "actions": [],
+        }
+        message, details = PracticeStrategySupervisor._completed_activity(
+            "rule_based", result
+        )
+        self.assertIn("P1: criteria not met", message)
+        self.assertIn("P2: entry off", message)
+        self.assertIn("1 open position(s) checked", message)
+        self.assertEqual(details["scope"], "H4")
+
+    def test_public_status_exposes_bounded_activity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            supervisor.record_activity("rule_based", "INFO", "Cycle complete")
+            status = supervisor.public_status()
+        self.assertEqual(status["activity"][0]["message"], "Cycle complete")
+
+    def test_direct_file_mode_stops_before_api_refresh(self) -> None:
+        source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        guard = source.index("window.location.protocol === 'file:'")
+        backend_branch = source.index("} else {", guard)
+        first_fetch = source.index("fetch('/api/status'", backend_branch)
+        self.assertLess(guard, backend_branch)
+        self.assertLess(backend_branch, first_fetch)
+        self.assertIn("It cannot run as a file opened directly from Finder", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

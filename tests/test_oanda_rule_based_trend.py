@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from quantbrain.domain import Candle, Quote
+from quantbrain.services.oanda_rule_based_trend import (
+    OandaRuleBasedTrendTrader,
+    RuleBasedOandaSettings,
+    _h4_bars_open,
+    _trade_identity,
+)
+
+
+class _Config:
+    allow_order_submission = False
+
+
+class FakeRuleBroker:
+    config = _Config()
+
+    def __init__(self) -> None:
+        self.timeframes: list[str] = []
+        self.pending_orders: list[dict] = []
+        self.cancelled_orders: list[str] = []
+
+    def get_candles(self, instrument, granularity, count, price="M"):
+        self.timeframes.append(granularity)
+        step = {"M5": 300, "M15": 900, "M30": 1800, "H4": 14400}[granularity]
+        return [
+            Candle(
+                time=f"2026-01-{1 + index // 24:02d}T{index % 24:02d}:00:00Z",
+                open=1.0 + index * 0.00001,
+                high=1.001 + index * 0.00001,
+                low=0.999 + index * 0.00001,
+                close=1.0002 + index * 0.00001,
+                volume=100,
+            )
+            for index in range(320)
+        ]
+
+    def get_quote(self, instrument):
+        return Quote(instrument, "2026-01-14T08:00:00Z", 1.003, 1.0032)
+
+    def get_open_trades(self):
+        return []
+
+    def get_pending_orders(self):
+        return list(self.pending_orders)
+
+    def get_pricing_context(self, instruments):
+        return {"homeConversions": [{"currency": "USD", "accountGain": "1.35", "accountLoss": "1.36"}]}
+
+    def get_account_instruments(self, instruments):
+        return [{"name": instruments[0], "displayPrecision": 5}]
+
+    def get_account_summary(self):
+        return {"hedgingEnabled": False}
+
+    def submit_order(self, intent):
+        raise AssertionError("dry run must not submit")
+
+    def replace_trade_orders(self, trade_id, stop_loss, take_profit):
+        raise AssertionError("dry run must not replace orders")
+
+    def close_trade(self, trade_id):
+        raise AssertionError("dry run must not close")
+
+    def cancel_order(self, order_id):
+        self.cancelled_orders.append(str(order_id))
+
+
+class OandaRuleBasedTrendTests(unittest.TestCase):
+    def test_trade_identity_round_trips_legacy_magic(self) -> None:
+        trade = {"id": "7", "clientExtensions": {"comment": "QuantBrain|m=73834|p=1"}}
+        self.assertEqual(_trade_identity(trade), ("7", 73834))
+
+    def test_h4_bar_age_uses_position_open_time(self) -> None:
+        candles = [
+            {"time": "2026-01-01T01:00:00Z"},
+            {"time": "2026-01-01T05:00:00Z"},
+            {"time": "2026-01-01T09:00:00Z"},
+            {"time": "2026-01-01T13:00:00Z"},
+        ]
+        self.assertEqual(_h4_bars_open("2026-01-01T01:30:00Z", candles), 3)
+        self.assertEqual(_h4_bars_open("2026-01-01T04:59:00Z", candles), 3)
+        self.assertEqual(_h4_bars_open("2026-01-01T05:01:00Z", candles), 2)
+
+    def test_dry_run_builds_all_legacy_timeframes_without_broker_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = FakeRuleBroker()
+            trader = OandaRuleBasedTrendTrader(
+                broker,
+                RuleBasedOandaSettings(
+                    candle_count=320,
+                    state_path=Path(directory) / "state.json",
+                ),
+            )
+            result = trader.run_once()
+        self.assertEqual(broker.timeframes, ["M5", "M15", "M30", "H4"])
+        self.assertIn(result["scope"], {"M30", "H4"})
+        self.assertIn(
+            result["entry_results"]["profile_1"]["status"],
+            {"CRITERIA_NOT_MET", "ENTRY_BLOCKED", "ENTRY_ACTION_CREATED"},
+        )
+        self.assertEqual(result["risk_management"]["open_positions_checked"], 0)
+        self.assertEqual(result["risk_management"]["exit_actions_created"], 0)
+
+    def test_disabled_profile_cancels_pending_entry_without_disabling_exits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = FakeRuleBroker()
+            broker.config = SimpleNamespace(allow_order_submission=True)
+            broker.pending_orders = [
+                {
+                    "id": "88",
+                    "clientExtensions": {"comment": "QuantBrain|m=63834|p=2"},
+                }
+            ]
+            trader = OandaRuleBasedTrendTrader(
+                broker,
+                RuleBasedOandaSettings(
+                    candle_count=320,
+                    enabled_profiles=(),
+                    state_path=Path(directory) / "state.json",
+                ),
+            )
+            result = trader.run_once()
+        self.assertEqual(broker.cancelled_orders, ["88"])
+        self.assertEqual(result["enabled_profiles"], [])
+        self.assertEqual(result["entry_results"]["profile_1"]["status"], "ENTRY_DISABLED")
+        self.assertEqual(result["entry_results"]["profile_2"]["status"], "ENTRY_DISABLED")
+        self.assertEqual(result["actions"][0]["kind"], "PENDING_CANCEL")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "frozen_before_profile7_outcomes": true,
+  "created_at": "2026-09-07T00:00:00Z",
+  "catalog_id": "oanda-profile7-h4-trend-pullback-v1",
+  "strategy_id": "oanda_profile7_h4_trend_pullback_001",
+  "status": "RESEARCH_ONLY_ORDER_SUBMISSION_DISABLED",
+  "economic_hypothesis": "Medium-horizon FX trends persist, but entering after a temporary pullback recovers the fast trend reduces late-breakout exhaustion. A volatility-scaled trailing exit preserves the positively skewed trend payoff instead of imposing a fixed target.",
+  "frozen_rule": {
+    "source": "OANDA practice REST v20 M15 bid and ask candles aggregated into complete UTC-aligned H4 candles",
+    "regime": "EMA(20) > EMA(60) > EMA(120) with EMA(60) above its value 10 H4 bars ago for long; exact inverse for short",
+    "entry_signal": "completed H4 close recovers EMA(20) after the prior close was on the other side; recovery candle agrees with direction and closes no farther than 0.75 H4 ATR(14) beyond EMA(20)",
+    "execution": "next H4 open; buy at ask and sell at bid, plus 0.10 pip adverse slippage per side",
+    "initial_stop_h4_atr": 2.0,
+    "exit": "3.0 H4 ATR chandelier stop ratcheted only from completed executable H4 bars; also exit next H4 open when close crosses EMA(60) against the position",
+    "maximum_holding_days": 90,
+    "position_policy": "maximum one open position per instrument; signals while open are ignored",
+    "same_bar_policy": "protective stop first",
+    "financing_stress": "symmetric adverse 2 percent annual notional charge on every side"
+  },
+  "research_sequence": {
+    "development": {
+      "instruments": ["EUR_USD", "USD_JPY", "GBP_USD", "AUD_USD", "NZD_USD", "USD_CAD", "USD_CHF"],
+      "period": "2015-01-01 through 2020-12-31",
+      "lineage": "already-inspected data; may be used for diagnosis but not proof"
+    },
+    "chronological_validation": {
+      "instruments": ["EUR_USD", "USD_JPY", "GBP_USD", "AUD_USD", "NZD_USD", "USD_CAD", "USD_CHF"],
+      "period": "2021-01-01 through 2024-12-31",
+      "lineage": "existing data; no rule change after viewing"
+    },
+    "temporal_test": {
+      "instruments": ["EUR_USD", "USD_JPY", "GBP_USD", "AUD_USD", "NZD_USD", "USD_CAD", "USD_CHF"],
+      "period": "2025-01-01 through available 2026 data",
+      "lineage": "existing data; inspect only after chronological validation passes"
+    },
+    "untouched_replication_validation": {
+      "instruments": ["EUR_JPY", "GBP_JPY", "EUR_GBP"],
+      "period": "2015-01-01 through available 2026 data",
+      "download_only_after": "rule and implementation tests frozen"
+    },
+    "untouched_final_holdout": {
+      "instruments": ["AUD_JPY", "CAD_JPY", "GBP_AUD"],
+      "period": "2015-01-01 through available 2026 data",
+      "download_only_after": "all preceding gates pass and candidate is immutable"
+    }
+  },
+  "stage_gates": {
+    "development": "at least 500 combined trades, costed PF >= 1.10, positive net ATR, at least 4 of 7 instruments PF > 1.0",
+    "chronological_validation": "costed PF >= 1.05, positive net ATR, at least 4 of 7 instruments PF > 1.0, and at least 3 of 4 positive calendar years",
+    "temporal_test": "costed PF >= 1.05, positive net ATR, and neither calendar year negative after costs",
+    "untouched_replication_validation": "at least 300 combined trades, combined PF >= 1.05, and at least 2 of 3 instruments PF > 1.0",
+    "untouched_final_holdout": "combined PF >= 1.10, at least 2 of 3 instruments PF > 1.0, positive annual-block-bootstrap 95 percent lower mean, and power analysis supports the claimed effect"
+  },
+  "prohibited": [
+    "training or gating with an AI model in baseline v1",
+    "changing parameters after a validation result without creating a new version and fresh holdout",
+    "dropping weak instruments or years from a reported panel",
+    "using midpoint-only execution or omitting spread, slippage, or financing stress",
+    "downloading or inspecting the final holdout before every earlier gate passes",
+    "enabling practice or live order submission"
+  ]
+}

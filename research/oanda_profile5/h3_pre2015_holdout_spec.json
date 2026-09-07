@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "frozen_before_download": true,
+  "created_at": "2026-09-07T05:20:00+08:00",
+  "purpose": "Test whether the selected EUR_USD and USD_JPY H3 result persists in an untouched earlier OANDA period without changing the rule.",
+  "instruments": ["EUR_USD", "USD_JPY"],
+  "history": {
+    "start": "2005-01-01T00:00:00Z",
+    "end": "2015-01-01T00:00:00Z",
+    "source": "OANDA practice REST v20 M15 bid and ask candles"
+  },
+  "frozen_rule": {
+    "signal": "completed UTC-aligned H3 bid candle freshly crosses Bollinger 20/2",
+    "entry": "next H3 executable quote",
+    "stop_loss_h3_atr": 1.5,
+    "take_profit": null,
+    "holding_cap": null,
+    "exit": "constant RSI-60 one-sided 5% Student-t/HAC test at every newly reached +0.5 H3 ATR executable-close rung",
+    "position_policy": "maximum one open position per instrument",
+    "same_bar_policy": "protective stop first"
+  },
+  "cost_model": {
+    "spread": "embedded bid/ask candles",
+    "slippage_pips_per_side": 0.10,
+    "financing": "symmetric adverse 2.0% annual charge for BUY and SELL because historical OANDA rates are unavailable",
+    "financing_conversion": "each trade's entry price is the frozen proxy for converting base-currency financing to quote-price P&L",
+    "rollover": "standard seven financing days per week with three-day Wednesday"
+  },
+  "success_rule": {
+    "minimum_combined_trades": 1200,
+    "minimum_each_instrument_profit_factor": 1.0,
+    "minimum_combined_profit_factor": 1.10,
+    "minimum_positive_calendar_years": 7,
+    "annual_block_bootstrap_95pct_lower_mean_atr_above": 0.0,
+    "all_conditions_required": true
+  },
+  "prohibited": [
+    "changing any entry, stop, exit, timeframe, or cost parameter after viewing the holdout",
+    "dropping a weak instrument",
+    "using this period to train or select a replacement gate",
+    "weakening the success rule after viewing results"
+  ],
+  "interpretation": "This is an untouched reverse-time holdout, not a substitute for live forward evidence. A pass corroborates temporal persistence; a failure rejects the selected historical hypothesis for production development."
+}
