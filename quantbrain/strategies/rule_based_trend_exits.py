@@ -45,6 +45,9 @@ class ExitFamilyContext:
     trend: Mapping[str, Any]
     risk_multiplier: float = 1.0
     ibb_multiplier: float = 1.0
+    # False is the approved Python/OANDA behavior after the frozen parity study.
+    # Research replays may set True to reproduce MQL5's stepwise int division.
+    mql_integer_bar_division: bool = False
 
     def __post_init__(self) -> None:
         if self.risk_multiplier <= 0 or self.ibb_multiplier <= 0:
@@ -257,6 +260,8 @@ class DowntrendExitFamily:
         max_profit = track.maximum_profit_units
         max_loss = track.maximum_loss_units
         bars = position.h4_bars_open
+        bar_tenths = _bar_age_division(bars, 10, context.mql_integer_bar_division)
+        bar_hundredths = _bar_age_division(bars, 100, context.mql_integer_bar_division)
         momentum = (
             (
                 _value(trend, "adx_main", -2) >= 20
@@ -270,7 +275,7 @@ class DowntrendExitFamily:
                 and _value(trend, "rsi", -2) > 30
             )
             and not (max_profit >= 15 and profit < max_profit * risk * 0.8 and bars > 8)
-            and max_profit < 20 * (1 + bars / 100)
+            and max_profit < 20 * (1 + bar_hundredths)
             and (
                 (
                     current >= _value(trend, "ema_200", -1)
@@ -295,7 +300,7 @@ class DowntrendExitFamily:
                             )
                             and _value(trend, "rsi", -2) > 25
                             and _value(trend, "adx_plus_di", -2)
-                            > 10 - _mql_round(_value(trend, "adx_main", -2)) / 10 + bars / 10
+                            > 10 - _mql_round(_value(trend, "adx_main", -2)) / 10 + bar_tenths
                             and _value(trend, "sma_25", -2) - current < atr_previous * 6
                             and (
                                 _trend(trend, "macd_trend", 1)
@@ -366,7 +371,7 @@ class DowntrendExitFamily:
             )
             or _value(trend, "adx_main", -2) > 60
             or (
-                profit >= 15 * risk * (1 + bars / 100)
+                profit >= 15 * risk * (1 + bar_hundredths)
                 and _trend(trend, "signal_trend", 1) is TrendDirection.UPWARD
             )
             or (max_profit >= 15 and profit < max_profit * risk * 0.8 and bars > 8)
@@ -485,3 +490,9 @@ def _mql_round(value: float, digits: int = 0) -> float:
     scaled = value * scale
     rounded = math.floor(scaled + 0.5) if scaled >= 0 else math.ceil(scaled - 0.5)
     return rounded / scale
+
+
+def _bar_age_division(bars: int, divisor: int, use_mql_integer_division: bool) -> float:
+    """Select literal MQL integer division or Python's fractional alternative."""
+
+    return float(bars // divisor if use_mql_integer_division else bars / divisor)

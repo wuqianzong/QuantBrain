@@ -5,6 +5,7 @@
 - [Development and deployment guidelines](architecture/development-and-deployment-guidelines.md)
 - [MetaTrader and OANDA broker architecture](architecture/broker-adapters.md)
 - [Python-enabled OANDA strategy pipeline: P1, P2, P5 and shared exits](architecture/python-oanda-strategy-pipeline.md)
+- [Profile 1/2 exit-overlay and statistical uncertainty study](architecture/p1p2-exit-overlay-study.md)
 - [OANDA home-currency risk sizing](architecture/oanda-risk-sizing.md)
 - [OANDA operations and troubleshooting runbook](operations/oanda-runbook.md)
 - [OANDA H3 portfolio release gates](operations/oanda-h3-release-gates.md)

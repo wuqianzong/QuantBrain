@@ -160,10 +160,37 @@ It is automatic while the console process is running.
 
 The broker-neutral `magic_matches_family()` supports first-five-digit prefix
 routing, preserving the original intent that multiple entries may share an
-exit family. The current OANDA runtime creates and recognizes exact P1/P2 magic
-values (`73834` and `63834`). Before wiring a new longer magic such as
-`7383401`, extend and test the OANDA trade-identity parser and profile mapping;
-the pure exit class alone is not sufficient runtime wiring.
+exit family. The OANDA runtime now applies the same prefix rule when parsing
+trade identity and selecting the exit family, including longer child magic
+values such as `7383401` and `638348`.
+
+Profile 2 retains its original `Init`, momentum/trending, `Exit`, and `Unct`
+(uncertain) branches. The uncertain branch applies the legacy stop and target
+formula directly; it has no statistical RSI or MACD-histogram transition.
+Rejected statistical experiments and their frozen results remain documented
+in [the P1/P2 exit-overlay study](p1p2-exit-overlay-study.md), but are not part
+of the runtime strategy.
+
+### Approved exit-port differences
+
+Python intentionally uses fractional H4 age in the three Profile 2 expressions
+corresponding to MQL5's `currentPositionBarPass/10` and `/100`. MQL5 truncates
+those integer divisions; Python evaluates `bars / 10` and `bars / 100`
+continuously. A frozen four-panel replay found fractional aging ahead by
+2.37 R in aggregate, with only 2-4 changed matched trades per panel and no
+statistically persuasive paired difference. Fractional division is therefore
+the official Python/OANDA behavior, not a migration defect. The research
+harness retains `mql_integer_bar_division` solely to reproduce the comparison.
+
+Two other broker-adapter differences are allowed: Python safely handles a
+zero ADX denominator or a missing processed-candle fallback, and its roughly
+60-second polling is not tick-synchronous with MetaTrader. These do not alter
+the normal-path exit formulas.
+
+Magic routing is not an allowed difference. Both the pure exit engine and the
+OANDA adapter route any numeric magic beginning with `73834` to the uptrend
+family and any beginning with `63834` to the downtrend family. Entry-profile
+identity and exit-family identity remain separate concepts.
 
 ### What “off” means
 

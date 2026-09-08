@@ -21,6 +21,7 @@ from quantbrain.strategies.rule_based_trend_exits import (
     ExitFamilyContext,
     ManagedPosition,
     UptrendExitFamily,
+    _bar_age_division,
 )
 
 
@@ -185,6 +186,43 @@ class RuleBasedEntryTests(unittest.TestCase):
 
 
 class RuleBasedExitTests(unittest.TestCase):
+    def test_bar_age_division_supports_both_candidate_semantics(self) -> None:
+        self.assertEqual(_bar_age_division(8, 10, True), 0.0)
+        self.assertEqual(_bar_age_division(8, 10, False), 0.8)
+        self.assertEqual(_bar_age_division(120, 100, True), 1.0)
+        self.assertEqual(_bar_age_division(120, 100, False), 1.2)
+
+    def test_p2_preserves_original_uncertain_branch(self) -> None:
+        builder = QuantBrainSnapshotBuilder()
+        trend = builder.build(_candles(), "H4")
+        compared = copy.deepcopy(trend)
+        trend["adx_main"][-2] = 30.0
+        trend["adx_plus_di"][-2] = 5.0
+        trend["ema_100"][-1] = 2.0
+        trend["ema_200"][-1] = 1.0
+        trend["sma_25"][-1] = 1.0
+        trend["macd_signal"][-2] = 1.0
+        position = ManagedPosition(
+            position_id="p2-uncertain",
+            instrument="EUR_USD",
+            side=OrderSide.SELL,
+            legacy_magic=63834,
+            entry_price=1.031,
+            current_price=1.030,
+            profit_account_currency=12.0,
+            stop_loss=1.050,
+            take_profit=0.990,
+            h4_bars_open=20,
+        )
+        decision, _ = DowntrendExitFamily().evaluate(
+            position,
+            ExitFamilyContext(trend, compared, trend, trend),
+        )
+        self.assertIsNotNone(decision)
+        assert decision is not None
+        self.assertEqual(decision.reason, "Unct")
+        self.assertFalse(decision.close_immediately)
+
     def test_uptrend_family_accepts_shared_child_magic(self) -> None:
         builder = QuantBrainSnapshotBuilder()
         snapshot = builder.build(_candles(), "H4")

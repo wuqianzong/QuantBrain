@@ -10,6 +10,7 @@ from quantbrain.services.oanda_rule_based_trend import (
     OandaRuleBasedTrendTrader,
     RuleBasedOandaSettings,
     _h4_bars_open,
+    _profile_for_magic,
     _trade_identity,
 )
 
@@ -76,6 +77,16 @@ class OandaRuleBasedTrendTests(unittest.TestCase):
     def test_trade_identity_round_trips_legacy_magic(self) -> None:
         trade = {"id": "7", "clientExtensions": {"comment": "QuantBrain|m=73834|p=1"}}
         self.assertEqual(_trade_identity(trade), ("7", 73834))
+
+    def test_trade_identity_routes_child_magic_by_first_five_digits(self) -> None:
+        uptrend = {"id": "8", "clientExtensions": {"comment": "QuantBrain|m=7383401|p=5"}}
+        downtrend = {"id": "9", "clientExtensions": {"comment": "QuantBrain|m=638348|p=8"}}
+        unrelated = {"id": "10", "clientExtensions": {"comment": "QuantBrain|m=173834|p=9"}}
+        self.assertEqual(_trade_identity(uptrend), ("8", 7383401))
+        self.assertEqual(_trade_identity(downtrend), ("9", 638348))
+        self.assertIsNone(_trade_identity(unrelated))
+        self.assertEqual(_profile_for_magic(7383401), 1)
+        self.assertEqual(_profile_for_magic(638348), 2)
 
     def test_h4_bar_age_uses_position_open_time(self) -> None:
         candles = [

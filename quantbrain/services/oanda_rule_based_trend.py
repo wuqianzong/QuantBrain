@@ -259,7 +259,9 @@ class OandaRuleBasedTrendTrader:
             if identity is None:
                 continue
             order_id, magic = identity
-            profile = MAGIC_TO_PROFILE[magic]
+            profile = _profile_for_magic(magic)
+            if profile is None:
+                continue
             if profile in self.settings.enabled_profiles:
                 continue
             action = {
@@ -325,7 +327,9 @@ class OandaRuleBasedTrendTrader:
                 take_profit=_dependent_price(trade, "takeProfitOrder"),
                 h4_bars_open=_h4_bars_open(str(trade["openTime"]), market["H4"]["candles"]),
             )
-            profile = MAGIC_TO_PROFILE[magic]
+            profile = _profile_for_magic(magic)
+            if profile is None:
+                continue
             context = ExitFamilyContext(
                 market["M5"],
                 market["M15"],
@@ -333,7 +337,7 @@ class OandaRuleBasedTrendTrader:
                 market["H4"],
                 self.settings.risk_for_profile(profile),
             )
-            if magic == 73834:
+            if profile == 1:
                 decision = self.uptrend_exit.evaluate(position, context)
             else:
                 track = SellProfitTrack(float(stored["max_profit"]), float(stored["max_loss"]))
@@ -454,14 +458,26 @@ def _trade_identity(item: Mapping[str, Any]) -> tuple[str, int] | None:
     extensions = item.get("clientExtensions", {})
     if not isinstance(extensions, Mapping):
         return None
-    match = re.search(r"(?:^|\|)m=(73834|63834)(?:\||$)", str(extensions.get("comment", "")))
+    match = re.search(r"(?:^|\|)m=(\d+)(?:\||$)", str(extensions.get("comment", "")))
     if not match:
         tag = str(extensions.get("tag", ""))
         magic = 73834 if tag == STRATEGY_TAGS[1] else (63834 if tag == STRATEGY_TAGS[2] else None)
     else:
         magic = int(match.group(1))
     identifier = item.get("id")
-    return (str(identifier), int(magic)) if identifier is not None and magic is not None else None
+    if identifier is None or magic is None or _profile_for_magic(magic) is None:
+        return None
+    return str(identifier), int(magic)
+
+
+def _profile_for_magic(magic: int | str) -> int | None:
+    """Route every child magic by the intentional first-five-digit family."""
+
+    value = str(magic)
+    for prefix, profile in MAGIC_TO_PROFILE.items():
+        if value.startswith(str(prefix)):
+            return profile
+    return None
 
 
 def _dependent_price(trade: Mapping[str, Any], field: str) -> float:

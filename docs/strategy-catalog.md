@@ -89,9 +89,8 @@ is still the MetaTrader behavioral reference.
 
 The prefix sharing is intentional. For example, `73834`, `7383401`, and
 `738348` belong to the same broker-neutral uptrend exit family while retaining
-independent entry identities. The current OANDA service recognizes the exact
-P1/P2 values it creates; longer derived magic identities require an explicit
-parser/mapping extension and tests before they are runtime-managed. The OANDA
+independent entry identities. The OANDA service applies this first-five-digit
+rule to both exact and longer derived magic identities. The OANDA
 rule-based service translates decisions into OANDA orders and trade-management
 operations; another broker can reuse the rules through its own lifecycle
 adapter. This is functional migration, not proof that OANDA results match
