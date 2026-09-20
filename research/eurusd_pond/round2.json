@@ -1,0 +1,32 @@
+{
+  "version": "round2-events-2026-09-18",
+  "round1_config": "research/eurusd_pond/round1.json",
+  "min_distance_atr": 0.10,
+  "max_distance_atr": 2.50,
+  "control_offsets_atr": [-0.50, 0.50],
+  "touch_h4_horizon": 6,
+  "post_touch_m15_closes": 64,
+  "response_distance_atr": 0.50,
+  "required_future_h4": 10,
+  "matching_epoch": "2015-01-01T00:00:00Z",
+  "match_block_days": 28,
+  "match_calipers": {
+    "distance": 0.10,
+    "direction_ret1": 0.50,
+    "direction_ret3": 0.75,
+    "log_atr_relative": 0.35
+  },
+  "bootstrap_replicates": 2000,
+  "seed": 20260919,
+  "first_test_year": 2018,
+  "last_test_year": 2026,
+  "logistic_C": 1.0,
+  "hgb_max_iter": 120,
+  "hgb_max_leaf_nodes": 7,
+  "hgb_min_samples_leaf": 100,
+  "hgb_learning_rate": 0.05,
+  "hgb_l2_regularization": 1.0,
+  "history_status": "round1_seen_history_exploratory_not_pristine_holdout",
+  "primary_comparison": "matched_rolling_boundary_vs_displaced_level_conditional_rejection_rate",
+  "trade_execution": "none_event_mechanism_study"
+}

@@ -1,0 +1,20 @@
+{
+  "version": "round4-causal-random-path-controls-2026-09-18",
+  "input_run": "artifacts/eurusd_pond/round3_20260918",
+  "donor_lookback_calendar_days": 90,
+  "volatility_lookback_h1": 48,
+  "volatility_min_valid_returns": 36,
+  "min_donors": 30,
+  "path_h1_steps": 4,
+  "match_donor_start_utc_hour": true,
+  "bootstrap_block_days": 28,
+  "bootstrap_replicates": 3000,
+  "seed": 20260921,
+  "example_dates": ["2024-03-13", "2025-03-12", "2026-08-12"],
+  "example_utc_hour": 12,
+  "example_paths": 30,
+  "primary_comparison": "actual_minus_past_block_expected_next_H1_strict_inside_rate",
+  "primary_interval": "paired_calendar_block_bootstrap_95pct",
+  "history_status": "exploratory_same_history_as_round3",
+  "trade_execution": "none"
+}
