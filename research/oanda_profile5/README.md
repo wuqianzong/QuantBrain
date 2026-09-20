@@ -857,3 +857,26 @@ Reproduce with:
 ```bash
 python -m research.oanda_profile5.h3_forward_gate_calibration
 ```
+
+### Entry-information bound, exit audit and learned exit policy (2026-09-07)
+
+Six scripts extend the H3 evidence to all seven majors (2015-2026) plus the
+untouched 2005-2014 EUR/USD and USD/JPY holdout, with a purged pooled
+walk-forward and reverse-time testing. Pooled costed expectancy of the frozen
+rule is -0.108 ATR per trade (PF 0.881, 14,583 trades). Entry gates with up to
+60 features reach out-of-sample AUC 0.54 against a required 0.65; the RSI exit
+test behaves as a fixed threshold near 57.5 with no era-stable setting; a
+learned rung-exit policy underperforms the frozen rule. The full analysis and
+the successor protocol are in
+`docs/architecture/profile5-h3-profitability-analysis.md`.
+
+```bash
+python -m research.oanda_profile5.h3_context_gate_panel
+python -m research.oanda_profile5.h3_context_gate_experiment
+python -m research.oanda_profile5.h3_confirmation_entry
+python -m research.oanda_profile5.h3_exit_policy_panel
+python -m research.oanda_profile5.h3_exit_policy_experiment
+python -m research.oanda_profile5.h3_entry_refinement_experiment
+```
+
+Outputs are written to the ignored `artifacts/oanda_profile5_h3_context_gate/`.

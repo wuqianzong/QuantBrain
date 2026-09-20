@@ -159,6 +159,12 @@ must not be treated as MetaTrader-indicator compatible without regeneration.
 - `h3_rsi_unlimited_horizon.py` removes the 48-H3-bar deadline from the
   uncapped constant-RSI runner. Both chronological periods improve, but
   financing and long-tail portfolio exposure remain unmodeled.
+- `h3_context_gate_panel.py`, `h3_context_gate_experiment.py`,
+  `h3_confirmation_entry.py`, `h3_exit_policy_panel.py`,
+  `h3_exit_policy_experiment.py` and `h3_entry_refinement_experiment.py`
+  measure the entry-information bound, audit the RSI exit statistic and test a
+  learned rung-exit policy across all seven majors and the 2005-2014 holdout.
+  All fail the production bar; see the profitability analysis document.
 - Files under `research/P5/` and `research/P6/` are historical or exploratory
   trainers and audits unless a catalog entry explicitly promotes them.
 
@@ -297,6 +303,48 @@ must not be treated as MetaTrader-indicator compatible without regeneration.
     preregistered adverse cost model. EUR/USD PF is 0.964 and USD/JPY PF is
     0.909. The existing collector remains orderless research observation only;
     it cannot qualify this strategy for practice or live orders.
+
+32. **Entry-information bound measured (2026-09-07):** a pooled, purged
+    walk-forward across all seven majors with 47 signal, regime and
+    cross-market features reaches out-of-sample AUC 0.52-0.54 against a
+    label-permutation null of 0.49-0.52; no selected subset exceeds PF 0.93
+    and the reverse-time 2005-2014 test gets worse under selection. On this
+    outcome distribution a gate needs AUC about 0.65 for PF 1.3. Thirteen
+    further intra-bar M15, entry-time RSI and seasonality features and two
+    alternative targets do not move the bound. Deferred confirmation entry at
+    +0.5/+1.0 ATR also fails (modern PF 0.881/0.869).
+33. **Exit statistic audited:** the 5% HAC Student-t test is effectively the
+    threshold "30-bar mean directional RSI below about 57.5" (24-26%
+    rejection at every rung). The best threshold is 60 in 2015-2020, 54 in
+    2021-2026 and 50 in 2005-2014, so no recalibration is stable.
+34. **Learned rung-exit policy fails:** on stop-only path records with 29
+    causal features, next-rung AUC is 0.63-0.81, but the validation-selected
+    policy scores PF 0.773 forward and 0.838 reverse-time versus 0.883 and
+    0.955 for the frozen RSI rule.
+35. **Programme closed:** the H3 breakout family cannot reach the +0.25 ATR
+    per-trade production bar by entry gating, exit recalibration or learned
+    exits. See `docs/architecture/profile5-h3-profitability-analysis.md`
+    for the evidence and the successor protocol.
+
+## P1/P2 exit-overlay study (2026-09-08)
+
+`docs/architecture/p1p2-exit-overlay-study.md` tests seven predeclared exit
+overlays on top of the unchanged Profile 1/2 rules and shared exit families,
+on EUR/USD 2020-2025 and three untouched panels (EUR/USD 2015-2019, GBP/USD
+and AUD/USD 2020-2025). No overlay improves the families in-sample or
+consistently out of sample. The baseline itself falls from PF 1.60 in-sample
+to PF 1.05 across the 626 out-of-sample trades; EUR/USD alone holds PF 1.44
+over 389 trades 2015-2025. Scripts: `research/oanda_rule_based/exit_overlay_*.py`.
+
+## Profile 8 proposal
+
+`docs/architecture/profile8-diversified-trend-proposal.md` proposes the
+successor: slow, volatility-scaled trend following on OANDA's 49 non-FX CFDs
+with weekly rebalancing and portfolio-level risk. Feasibility evidence (D1,
+2004-2026, all 127 account instruments) is under `research/oanda_universe/`
+and `artifacts/oanda_universe_d1/`. FX trend is gross-negative on this data;
+the non-FX portfolio has gross Sharpe 0.42 over 2005-2026 and its net value
+is decided by financing. Status: proposal only; no strategy ID is active.
 
 ## Profile 7 work sequence
 
