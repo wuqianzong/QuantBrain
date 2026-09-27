@@ -127,6 +127,18 @@ class OandaBrokerTests(unittest.TestCase):
         self.assertTrue(result.accepted)
         self.assertEqual(payload["order"]["units"], "-1000")
         self.assertEqual(payload["order"]["clientExtensions"]["id"], "qb-test")
+        # Order-level clientExtensions are not copied onto the trade OANDA
+        # opens; without tradeClientExtensions the filled trade carries no
+        # identity and exit management can never find it (see oanda.py).
+        self.assertEqual(payload["order"]["tradeClientExtensions"]["id"], "qb-test-trade")
+        self.assertEqual(
+            payload["order"]["tradeClientExtensions"]["tag"],
+            payload["order"]["clientExtensions"]["tag"],
+        )
+        self.assertEqual(
+            payload["order"]["tradeClientExtensions"]["comment"],
+            payload["order"]["clientExtensions"]["comment"],
+        )
 
     def test_reads_incremental_transactions(self) -> None:
         transport = FakeTransport()
@@ -194,6 +206,27 @@ class OandaBrokerTests(unittest.TestCase):
         self.assertEqual(json.loads(transport.calls[-1]["body"]), {"units": "ALL"})
         broker.cancel_order("8")
         self.assertTrue(transport.calls[-1]["url"].endswith("/orders/8/cancel"))
+
+    def test_backfills_client_extensions_on_an_untagged_open_trade(self) -> None:
+        transport = FakeTransport()
+        broker = OandaBroker(OandaConfig("account", "secret", allow_order_submission=True), transport)
+        broker.set_trade_client_extensions(
+            "11",
+            client_id="qb-rbt-p2-202609221300-trade",
+            tag="oanda_rule_profile_2",
+            comment="QuantBrain|m=63834|p=2",
+        )
+        call = transport.calls[-1]
+        self.assertTrue(call["url"].endswith("/trades/11/clientExtensions"))
+        payload = json.loads(call["body"])
+        self.assertEqual(payload["clientExtensions"]["comment"], "QuantBrain|m=63834|p=2")
+
+    def test_client_extension_backfill_remains_disabled_in_dry_run(self) -> None:
+        broker = OandaBroker(OandaConfig("account", "secret"), FakeTransport())
+        with self.assertRaises(OrderSubmissionDisabled):
+            broker.set_trade_client_extensions(
+                "11", client_id="x", tag="y", comment="z"
+            )
 
     def test_trade_mutations_remain_disabled_in_dry_run(self) -> None:
         broker = OandaBroker(OandaConfig("account", "secret"), FakeTransport())

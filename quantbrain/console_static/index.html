@@ -30,6 +30,7 @@
     }
     main { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 38px 0 70px; }
     header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 28px; }
+    .header-actions { display: flex; align-items: center; gap: 10px; }
     .eyebrow { color: var(--green); font-size: 12px; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
     h1 { margin: 7px 0 4px; font-size: clamp(28px, 4vw, 46px); letter-spacing: -.04em; font-weight: 680; }
     .subtitle { margin: 0; color: var(--muted); }
@@ -74,6 +75,7 @@
     .buttons { display: flex; gap: 8px; margin-top: 15px; }
     button { border: 0; border-radius: 8px; padding: 9px 12px; cursor: pointer; font: 650 13px/1 inherit; color: #07100b; background: var(--green); }
     button.secondary { color: var(--ink); background: #2c3832; }
+    button.settings-button { color: var(--ink); background: #24332b; border: 1px solid #405448; padding: 10px 14px; }
     button:disabled { opacity: .5; cursor: wait; }
     .footnote { margin-top: 13px; min-height: 34px; color: var(--muted); font-size: 11px; }
     .last-result { margin-top: 13px; padding: 10px 11px; min-height: 58px; border: 1px solid #2f4037; border-radius: 9px; background: #0d1411; color: #bdc9c2; font-size: 12px; }
@@ -89,11 +91,72 @@
     .activity-message { font-size:13px; }
     .activity-detail { margin-top:4px; color:var(--muted); font-size:11px; }
     .activity-item.error .activity-message { color:var(--red); }
+    .activity-item.exit-management .activity-message { color: var(--amber); }
+    .positions-panel { margin-bottom: 22px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); overflow: hidden; }
+    .positions-table-wrap { overflow-x: auto; }
+    .positions-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .positions-table th, .positions-table td { padding: 11px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid rgba(49,65,57,.65); }
+    .positions-table th { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
+    .positions-table tbody tr:last-child td { border-bottom: 0; }
+    .side-buy { color: var(--green); font-weight: 700; }
+    .side-sell { color: var(--red); font-weight: 700; }
+    .pl-positive { color: var(--green); }
+    .pl-negative { color: var(--red); }
+    .managed-tag { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .managed-tag.yes { color: var(--green); background: rgba(112,224,165,.12); }
+    .managed-tag.no { color: var(--amber); background: rgba(247,189,99,.16); }
+    .positions-empty { padding: 22px 18px; color: var(--muted); }
+    .markets-panel { border: 1px solid var(--line); border-radius: 15px; background: var(--panel); overflow: hidden; }
+    .markets-note { display: flex; justify-content: space-between; gap: 16px; padding: 13px 18px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
+    .markets-note strong { color: var(--ink); }
+    .market-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); }
+    .market-card { padding: 17px 18px; background: var(--panel); }
+    .market-card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 13px; }
+    .market-name { font-size: 17px; font-weight: 720; letter-spacing: .02em; }
+    .market-meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .market-badge { padding: 4px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .06em; }
+    .market-badge.healthy { color: var(--green); background: rgba(112,224,165,.12); }
+    .market-badge.waiting { color: var(--amber); background: rgba(247,189,99,.14); }
+    .market-badge.error { color: var(--red); background: rgba(255,129,125,.14); }
+    .market-profiles { display: grid; gap: 8px; }
+    .market-profile { display: grid; grid-template-columns: 42px 1fr auto; align-items: center; gap: 9px; padding: 9px 10px; border: 1px solid #2f4037; border-radius: 9px; background: #0d1411; }
+    .market-profile-name { font-weight: 750; }
+    .market-profile-status { color: #bdc9c2; font-size: 12px; }
+    .market-profile-size { color: var(--muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+    .market-profile.disabled { opacity: .62; }
+    .pair-settings { display: grid; gap: 8px; margin-top: 14px; }
+    .pair-editor { border: 1px solid #34463c; border-radius: 10px; background: #0d1411; overflow: hidden; }
+    .pair-editor > summary { display: flex; align-items: center; gap: 10px; padding: 10px 11px; cursor: pointer; list-style: none; }
+    .pair-editor > summary::-webkit-details-marker { display: none; }
+    .pair-editor-name { font-weight: 720; flex: 1; }
+    .pair-editor-state { color: var(--muted); font-size: 11px; }
+    .pair-editor-body { padding: 0 11px 12px; border-top: 1px solid #29382f; }
+    .pair-editor .toggle { transform: scale(.82); transform-origin: right center; }
+    .pair-basic-fields, .parameter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 11px; }
+    .advanced-parameters { margin-top: 11px; }
+    .advanced-parameters > summary { color: var(--green); cursor: pointer; font-size: 12px; font-weight: 700; }
+    .parameter-group-title { grid-column: 1 / -1; margin-top: 7px; color: var(--amber); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .parameter-grid label { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+    .parameter-grid input { width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid #3a4a42; border-radius: 7px; background: #09100d; color: var(--ink); font: 12px/1.2 inherit; }
+    .pair-save-row { display: flex; justify-content: flex-end; margin-top: 11px; }
+    dialog.settings-dialog { width: min(1180px, calc(100% - 30px)); max-height: calc(100vh - 34px); padding: 0; border: 1px solid #405448; border-radius: 18px; color: var(--ink); background: #0b100e; box-shadow: 0 24px 90px rgba(0,0,0,.72); }
+    dialog.settings-dialog::backdrop { background: rgba(1,5,3,.78); backdrop-filter: blur(5px); }
+    .settings-shell { min-height: 300px; }
+    .settings-header { position: sticky; z-index: 4; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 19px 22px; border-bottom: 1px solid var(--line); background: rgba(11,16,14,.96); backdrop-filter: blur(12px); }
+    .settings-header h2 { font-size: 22px; }
+    .settings-header p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+    .settings-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); }
+    .settings-nav { padding: 18px 12px; border-right: 1px solid var(--line); background: #0d1411; }
+    .settings-nav button { width: 100%; text-align: left; color: var(--muted); background: transparent; padding: 10px 12px; }
+    .settings-nav button.active { color: var(--ink); background: #26382f; }
+    .settings-content { min-width: 0; padding: 4px 22px 25px; }
+    .settings-content .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .toast { position: fixed; right: 22px; bottom: 22px; max-width: 380px; padding: 12px 15px; border: 1px solid #40614f; border-radius: 10px; background: #17251e; box-shadow: 0 12px 35px rgba(0,0,0,.35); opacity: 0; transform: translateY(10px); pointer-events: none; transition: .2s; }
     .toast.show { opacity: 1; transform: translateY(0); }
     .toast.bad { border-color: #71413f; background: #2b1918; }
-    @media (max-width: 850px) { .account { grid-template-columns: 1fr 1fr; } .account > div:first-child { grid-column: 1 / -1; } .grid { grid-template-columns: 1fr; } }
-    @media (max-width: 520px) { main { width: min(100% - 22px, 1120px); padding-top: 22px; } header { display: block; } .practice-badge { display: inline-block; margin-top: 14px; } .account { grid-template-columns: 1fr; } .account > div:first-child { grid-column: auto; } .notice { align-items:flex-start; flex-wrap:wrap; } .execution-control { width:100%; margin:5px 0 0; justify-content:flex-end; } .activity-item { grid-template-columns:70px 1fr; } .activity-message { grid-column:1 / -1; } }
+    @media (max-width: 850px) { .account { grid-template-columns: 1fr 1fr; } .account > div:first-child { grid-column: 1 / -1; } .grid, .market-grid, .settings-content .grid { grid-template-columns: 1fr; } }
+    @media (max-width: 650px) { .settings-layout { grid-template-columns: 1fr; } .settings-nav { display: flex; border-right: 0; border-bottom: 1px solid var(--line); padding: 9px 12px; } .settings-nav button { width: auto; } }
+    @media (max-width: 520px) { main { width: min(100% - 22px, 1120px); padding-top: 22px; } header { display: block; } .header-actions { margin-top: 14px; justify-content: space-between; } .account { grid-template-columns: 1fr; } .account > div:first-child { grid-column: auto; } .notice { align-items:flex-start; flex-wrap:wrap; } .execution-control { width:100%; margin:5px 0 0; justify-content:flex-end; } .activity-item { grid-template-columns:70px 1fr; } .activity-message { grid-column:1 / -1; } .pair-basic-fields, .parameter-grid { grid-template-columns: 1fr; } .settings-content { padding: 4px 12px 18px; } }
   </style>
 </head>
 <body>
@@ -104,7 +167,10 @@
         <h1>Strategy Console</h1>
         <p class="subtitle">Local controls for your OANDA practice portfolio.</p>
       </div>
-      <div class="practice-badge">PRACTICE ONLY</div>
+      <div class="header-actions">
+        <button class="settings-button" id="open-settings">⚙ Settings</button>
+        <div class="practice-badge">PRACTICE ONLY</div>
+      </div>
     </header>
 
     <section class="account" aria-label="Current OANDA account">
@@ -113,6 +179,22 @@
       <div><div class="label">NAV</div><div class="value" id="nav">—</div></div>
       <div><div class="label">Open trades</div><div class="value" id="open-trades">—</div></div>
       <div><div class="label">Pending</div><div class="value" id="pending-orders">—</div></div>
+    </section>
+
+    <div class="section-head"><h2>Open Positions</h2><span class="refresh" id="positions-refresh">—</span></div>
+    <section class="positions-panel">
+      <div class="positions-table-wrap" style="display:none">
+        <table class="positions-table">
+          <thead>
+            <tr>
+              <th>Instrument</th><th>Side</th><th>Units</th><th>Entry</th><th>Unrealized P/L</th>
+              <th>Stop loss</th><th>Take profit</th><th>Opened</th><th>Managed by</th>
+            </tr>
+          </thead>
+          <tbody id="positions-body"></tbody>
+        </table>
+      </div>
+      <div class="positions-empty" id="positions-empty">No open positions.</div>
     </section>
 
     <div class="notice">
@@ -124,43 +206,57 @@
       </div>
     </div>
 
-    <div class="section-head"><h2>Strategies</h2><span class="refresh" id="refreshed">Waiting for status</span></div>
-    <section class="grid">
+    <div class="section-head"><h2>P1/P2 Markets</h2><span class="refresh" id="pair-mode">Loading configuration…</span></div>
+    <section class="markets-panel">
+      <div class="markets-note">
+        <span><strong>Pair configuration</strong> controls eligibility and base sizing for each market.</span>
+        <span>Strategy controls below are portfolio-wide master controls.</span>
+      </div>
+      <div class="market-grid" id="rule-pairs"><div class="market-card">Waiting for the first status update…</div></div>
+    </section>
+
+    <dialog class="settings-dialog" id="settings-dialog">
+      <div class="settings-shell">
+        <div class="settings-header">
+          <div><h2>Settings</h2><p>Configure the console and its trading strategies.</p></div>
+          <button class="secondary" id="close-settings">Close</button>
+        </div>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Settings sections"><button class="active" type="button">Strategies</button></nav>
+          <section class="settings-content" aria-label="Strategy settings">
+            <div class="section-head"><div><h2>Strategy Settings</h2><span class="refresh">Portfolio and pair-specific controls</span></div><span class="refresh" id="refreshed">Waiting for status</span></div>
+            <section class="grid">
       <article class="card" data-strategy="profile_1" data-worker="rule_based">
         <div class="card-top"><div><div class="strategy-name">Profile 1</div><div class="strategy-type">Rule-based · uptrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
         <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
         <div class="fields">
-          <label class="field">Base units<input name="units" type="number" min="1" max="1000000" step="1"></label>
-          <label class="field">Risk multiplier<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
+          <label class="field">Portfolio unit scale<input name="units" type="number" min="1" max="1000000" step="1"></label>
+          <label class="field">Portfolio risk scale<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
         </div>
         <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
         <div class="last-result">No completed cycle recorded yet.</div>
-        <div class="footnote">Turning off blocks new entries. Existing positions continue using the 73834 exit family.</div>
+        <div class="pair-settings" data-profile="1"></div>
+        <div class="footnote">The main switch controls P1 across the portfolio. Pair switches and parameters below apply only to that market. Existing positions continue using the 73834 exit family.</div>
       </article>
 
       <article class="card" data-strategy="profile_2" data-worker="rule_based">
         <div class="card-top"><div><div class="strategy-name">Profile 2</div><div class="strategy-type">Rule-based · downtrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
         <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
         <div class="fields">
-          <label class="field">Base units<input name="units" type="number" min="1" max="1000000" step="1"></label>
-          <label class="field">Risk multiplier<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
+          <label class="field">Portfolio unit scale<input name="units" type="number" min="1" max="1000000" step="1"></label>
+          <label class="field">Portfolio risk scale<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
         </div>
         <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
         <div class="last-result">No completed cycle recorded yet.</div>
-        <div class="footnote">Turning off cancels its pending entry orders and keeps the 63834 exit protection active.</div>
+        <div class="pair-settings" data-profile="2"></div>
+        <div class="footnote">The main switch controls P2 across the portfolio. Pair switches and parameters below apply only to that market. Turning off keeps the 63834 exit protection active.</div>
       </article>
 
-      <article class="card" data-strategy="profile_5_h3_shadow" data-worker="profile_5_h3_shadow">
-        <div class="card-top"><div><div class="strategy-name">Profile 5 H3</div><div class="strategy-type">Forward shadow · no broker orders</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
-        <div class="worker"><span class="dot"></span><span class="worker-text">Paused</span></div>
-        <div class="fields one">
-          <label class="field">Check every (seconds)<input name="poll_seconds" type="number" min="60" max="3600" step="30"></label>
+            </section>
+          </section>
         </div>
-        <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
-        <div class="last-result">No completed cycle recorded yet.</div>
-        <div class="footnote">Paper tracking only. This strategy has no order-submission path.</div>
-      </article>
-    </section>
+      </div>
+    </dialog>
 
     <div class="section-head"><h2>Live activity</h2><span class="refresh">Newest first</span></div>
     <section class="activity-panel">
@@ -189,6 +285,12 @@
     } else {
     const token = document.querySelector('meta[name="quantbrain-control-token"]').content;
     const cards = [...document.querySelectorAll('.card')];
+    const settingsDialog = document.querySelector('#settings-dialog');
+    document.querySelector('#open-settings').addEventListener('click', () => settingsDialog.showModal());
+    document.querySelector('#close-settings').addEventListener('click', () => settingsDialog.close());
+    settingsDialog.addEventListener('click', event => {
+      if (event.target === settingsDialog) settingsDialog.close();
+    });
     let firstLoad = true;
     const toast = (message, bad=false) => {
       const el = document.querySelector('.toast'); el.textContent = message;
@@ -202,6 +304,213 @@
       ENTRY_BLOCKED: 'A valid candidate was blocked by the frequency or exposure safeguard.',
       ENTRY_ACTION_CREATED: 'An entry action was created.'
     })[status] || 'No entry outcome recorded.';
+    const shortOutcome = status => ({
+      ENTRY_DISABLED: 'Entry off',
+      CRITERIA_NOT_MET: 'Criteria not met',
+      ENTRY_BLOCKED: 'Blocked by safeguard',
+      ENTRY_ACTION_CREATED: 'Entry action created'
+    })[status] || 'Waiting for cycle';
+    const renderRulePairs = (configuration, worker) => {
+      const container = document.querySelector('#rule-pairs');
+      const mode = document.querySelector('#pair-mode');
+      container.replaceChildren();
+      const pairs = configuration?.pairs || [];
+      const portfolioResult = worker?.last_result;
+      const results = portfolioResult?.instruments || (
+        portfolioResult?.instrument && portfolioResult.instrument !== 'MULTI'
+          ? {[portfolioResult.instrument]: portfolioResult}
+          : {}
+      );
+      const errors = portfolioResult?.instrument_errors || {};
+      mode.textContent = configuration?.mode === 'MULTI_CURRENCY'
+        ? `Multi-currency · ${pairs.length} configured pairs`
+        : `Single currency · ${pairs.length} configured pair`;
+      if (!pairs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'market-card';
+        empty.textContent = 'No P1/P2 markets are configured.';
+        container.appendChild(empty);
+        return;
+      }
+      pairs.forEach(pair => {
+        const latest = results[pair.instrument];
+        const error = errors[pair.instrument];
+        const card = document.createElement('article'); card.className = 'market-card';
+        const head = document.createElement('div'); head.className = 'market-card-head';
+        const identity = document.createElement('div');
+        const name = document.createElement('div'); name.className = 'market-name'; name.textContent = pair.instrument.replace('_', '/');
+        const meta = document.createElement('div'); meta.className = 'market-meta';
+        meta.textContent = latest
+          ? `Scope ${latest.scope || '—'} · quote ${latest.quote_time ? new Date(latest.quote_time).toLocaleString() : '—'}`
+          : 'Waiting for first completed cycle';
+        identity.append(name, meta);
+        const badge = document.createElement('span');
+        badge.className = `market-badge ${error ? 'error' : latest ? 'healthy' : 'waiting'}`;
+        badge.textContent = error ? 'ERROR' : latest ? 'HEALTHY' : 'WAITING';
+        head.append(identity, badge); card.appendChild(head);
+        if (error) {
+          const detail = document.createElement('div'); detail.className = 'activity-detail';
+          detail.textContent = `${error.error_type}: ${error.error}`; card.appendChild(detail);
+        }
+        const profiles = document.createElement('div'); profiles.className = 'market-profiles';
+        [1, 2].forEach(profile => {
+          const configured = pair.configured_profiles.includes(profile);
+          const active = pair.active_profiles.includes(profile);
+          const row = document.createElement('div'); row.className = `market-profile${active ? '' : ' disabled'}`;
+          const profileName = document.createElement('span'); profileName.className = 'market-profile-name'; profileName.textContent = `P${profile}`;
+          const status = document.createElement('span'); status.className = 'market-profile-status';
+          status.textContent = !configured
+            ? 'Entry disabled · exits active'
+            : !active
+              ? 'Portfolio entry off · exits active'
+              : `${shortOutcome(latest?.entry_results?.[`profile_${profile}`]?.status)} · exits active`;
+          const size = document.createElement('span'); size.className = 'market-profile-size';
+          size.textContent = `${Number(pair[`profile_${profile}_units`]).toLocaleString()} units · ${Number(pair[`profile_${profile}_risk_multiplier`]).toFixed(2)}× risk`;
+          row.append(profileName, status, size); profiles.appendChild(row);
+        });
+        card.appendChild(profiles); container.appendChild(card);
+      });
+    };
+    const parameterLabel = name => name.replaceAll('_', ' ').replace(/\b\w/g, value => value.toUpperCase());
+    const editableEntryParameter = (name, profile) => {
+      const shared = new Set(['stop_atr_multiple', 'market_expiration_minutes', 'scope_shift', 'scope_ma_periods']);
+      if (profile === 2) shared.add('limit_expiration_minutes');
+      return name.startsWith(`profile${profile}_`) || shared.has(name);
+    };
+    const parameterInput = (group, name, value) => {
+      const label = document.createElement('label'); label.textContent = parameterLabel(name);
+      const input = document.createElement('input');
+      input.dataset.group = group; input.dataset.name = name;
+      if (Array.isArray(value)) {
+        input.type = 'text'; input.dataset.valueType = 'json'; input.value = JSON.stringify(value);
+      } else {
+        input.type = 'number'; input.step = Number.isInteger(value) ? '1' : 'any'; input.value = value;
+      }
+      label.appendChild(input); return label;
+    };
+    const renderProfilePairEditors = configuration => {
+      document.querySelectorAll('.pair-settings').forEach(container => {
+        if (container.childElementCount) return;
+        const profile = Number(container.dataset.profile);
+        (configuration?.pairs || []).forEach(pair => {
+          const stored = pair.profiles?.[`profile_${profile}`];
+          if (!stored) return;
+          const editor = document.createElement('details'); editor.className = 'pair-editor';
+          editor.open = container.childElementCount === 0;
+          editor.dataset.instrument = pair.instrument; editor.dataset.profile = profile;
+          const summary = document.createElement('summary');
+          const name = document.createElement('span'); name.className = 'pair-editor-name'; name.textContent = pair.instrument.replace('_', '/');
+          const state = document.createElement('span'); state.className = 'pair-editor-state'; state.textContent = stored.enabled ? 'ENTRY ON' : 'ENTRY OFF';
+          const toggleLabel = document.createElement('label'); toggleLabel.className = 'toggle'; toggleLabel.addEventListener('click', event => event.stopPropagation());
+          const toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.className = 'pair-enabled'; toggle.checked = stored.enabled;
+          const slider = document.createElement('span'); slider.className = 'slider'; toggleLabel.append(toggle, slider);
+          summary.append(name, state, toggleLabel); editor.appendChild(summary);
+          const body = document.createElement('div'); body.className = 'pair-editor-body';
+          const exitNotice = document.createElement('div'); exitNotice.className = 'footnote'; exitNotice.style.minHeight = '0'; exitNotice.textContent = 'Exit management remains active for existing positions regardless of the entry switch.';
+          const basic = document.createElement('div'); basic.className = 'pair-basic-fields';
+          basic.append(
+            parameterInput('base', 'units', stored.parameters.units),
+            parameterInput('base', 'risk_multiplier', stored.parameters.risk_multiplier)
+          );
+          const advanced = document.createElement('details'); advanced.className = 'advanced-parameters';
+          const advancedSummary = document.createElement('summary'); advancedSummary.textContent = 'Entry and exit parameters'; advanced.appendChild(advancedSummary);
+          const grid = document.createElement('div'); grid.className = 'parameter-grid';
+          const entryTitle = document.createElement('div'); entryTitle.className = 'parameter-group-title'; entryTitle.textContent = 'Entry parameters'; grid.appendChild(entryTitle);
+          Object.entries(stored.parameters.entries)
+            .filter(([parameter]) => editableEntryParameter(parameter, profile))
+            .forEach(([parameter, value]) => grid.appendChild(parameterInput('entries', parameter, value)));
+          const exitTitle = document.createElement('div'); exitTitle.className = 'parameter-group-title'; exitTitle.textContent = 'Exit parameters'; grid.appendChild(exitTitle);
+          Object.entries(stored.parameters.exits)
+            .forEach(([parameter, value]) => grid.appendChild(parameterInput('exits', parameter, value)));
+          advanced.appendChild(grid);
+          const saveRow = document.createElement('div'); saveRow.className = 'pair-save-row';
+          const save = document.createElement('button'); save.className = 'pair-save'; save.textContent = 'Save pair parameters'; saveRow.appendChild(save);
+          body.append(exitNotice, basic, advanced, saveRow); editor.appendChild(body); container.appendChild(editor);
+
+          toggle.addEventListener('change', async () => {
+            toggle.disabled = true;
+            try {
+              const response = await fetch(`/api/pairs/${pair.instrument}/profiles/${profile}`, {
+                method: 'PATCH', headers: {'Content-Type':'application/json','X-QuantBrain-Control-Token':token},
+                body: JSON.stringify({enabled: toggle.checked})
+              });
+              const responseBody = await response.json(); if (!response.ok) throw new Error(responseBody.error || 'Pair update failed');
+              state.textContent = toggle.checked ? 'ENTRY ON' : 'ENTRY OFF';
+              toast(`${pair.instrument.replace('_','/')} P${profile} entries ${toggle.checked ? 'enabled' : 'disabled'}; exits remain active`);
+              setTimeout(refresh, 700);
+            } catch (error) { toggle.checked = !toggle.checked; toast(error.message, true); }
+            finally { toggle.disabled = false; }
+          });
+          save.addEventListener('click', async () => {
+            save.disabled = true;
+            try {
+              const parameters = {entries:{}, exits:{}};
+              editor.querySelectorAll('input[data-group]').forEach(input => {
+                let value;
+                if (input.dataset.valueType === 'json') value = JSON.parse(input.value);
+                else value = Number(input.value);
+                if (input.dataset.group === 'base') parameters[input.dataset.name] = value;
+                else parameters[input.dataset.group][input.dataset.name] = value;
+              });
+              const response = await fetch(`/api/pairs/${pair.instrument}/profiles/${profile}`, {
+                method: 'PATCH', headers: {'Content-Type':'application/json','X-QuantBrain-Control-Token':token},
+                body: JSON.stringify({parameters})
+              });
+              const responseBody = await response.json(); if (!response.ok) throw new Error(responseBody.error || 'Pair parameter save failed');
+              toast(`${pair.instrument.replace('_','/')} P${profile} parameters saved`);
+              setTimeout(refresh, 700);
+            } catch (error) { toast(error.message, true); }
+            finally { save.disabled = false; }
+          });
+        });
+      });
+    };
+    const renderPositions = positions => {
+      const body = document.querySelector('#positions-body');
+      const wrap = document.querySelector('.positions-table-wrap');
+      const empty = document.querySelector('#positions-empty');
+      body.replaceChildren();
+      const list = positions || [];
+      const failure = list.find(p => p.error);
+      const valid = list.filter(p => !p.error);
+      if (failure) {
+        wrap.style.display = 'none';
+        empty.style.display = '';
+        empty.textContent = `Could not load open positions: ${failure.error}`;
+        return;
+      }
+      if (!valid.length) {
+        wrap.style.display = 'none';
+        empty.style.display = '';
+        empty.textContent = 'No open positions.';
+        return;
+      }
+      wrap.style.display = '';
+      empty.style.display = 'none';
+      const cell = (text, cls) => { const td=document.createElement('td'); if (cls) td.className=cls; td.textContent=text; return td; };
+      const price = value => value == null ? '—' : Number(value).toFixed(5);
+      valid.forEach(p => {
+        const tr = document.createElement('tr');
+        const pl = p.unrealized_pl == null ? null : Number(p.unrealized_pl);
+        tr.append(
+          cell(p.instrument || '—'),
+          cell(p.side || '—', p.side === 'BUY' ? 'side-buy' : 'side-sell'),
+          cell(p.units != null ? Number(p.units).toLocaleString() : '—'),
+          cell(price(p.entry_price)),
+          cell(pl == null ? '—' : pl.toFixed(4), pl != null && pl < 0 ? 'pl-negative' : 'pl-positive'),
+          cell(price(p.stop_loss)),
+          cell(price(p.take_profit)),
+          cell(p.open_time ? new Date(p.open_time).toLocaleString() : '—'),
+        );
+        const managedTd = document.createElement('td');
+        const tag = document.createElement('span');
+        tag.className = `managed-tag ${p.managed ? 'yes' : 'no'}`;
+        tag.textContent = p.managed ? `Profile ${p.profile}` : 'Unmanaged';
+        managedTd.appendChild(tag);
+        tr.appendChild(managedTd);
+        body.appendChild(tr);
+      });
+    };
     const renderActivity = items => {
       const list = document.querySelector('.activity-list');
       list.replaceChildren();
@@ -210,7 +519,8 @@
         empty.textContent='Waiting for the next strategy cycle…'; list.appendChild(empty); return;
       }
       items.forEach(item => {
-        const row=document.createElement('div'); row.className=`activity-item${item.level === 'ERROR' ? ' error' : ''}`;
+        const row=document.createElement('div');
+        row.className=`activity-item${item.level === 'ERROR' ? ' error' : ''}${item.source === 'exit_management' ? ' exit-management' : ''}`;
         const time=document.createElement('div'); time.className='activity-time'; time.textContent=new Date(item.timestamp).toLocaleTimeString();
         const source=document.createElement('div'); source.className='activity-source'; source.textContent=item.source.replaceAll('_',' ');
         const content=document.createElement('div');
@@ -218,6 +528,7 @@
         const detailParts=[];
         if (item.details?.scope) detailParts.push(`scope ${item.details.scope}`);
         if (item.details?.quote_time) detailParts.push(`market ${new Date(item.details.quote_time).toLocaleString()}`);
+        if (item.details?.instruments) detailParts.push(`pairs ${Object.keys(item.details.instruments).map(value => value.replace('_','/')).join(', ')}`);
         if (item.details?.actions?.length) detailParts.push(item.details.actions.map(action => `${action.kind}${action.reason ? `: ${action.reason}` : ''}`).join(', '));
         if (detailParts.length) { const detail=document.createElement('div'); detail.className='activity-detail'; detail.textContent=detailParts.join(' · '); content.appendChild(detail); }
         row.append(time,source,content); list.appendChild(row);
@@ -255,29 +566,31 @@
           }
           const status = card.querySelector('.worker'), statusText = card.querySelector('.worker-text');
           status.className = `worker${worker.state === 'ERROR' ? ' error' : ''}`;
-          const modeLabel = id === 'profile_5_h3_shadow'
-            ? `SHADOW ${config.enabled ? 'ON' : 'OFF'}`
-            : `ENTRY ${config.enabled ? 'ON' : 'OFF'}`;
+          const modeLabel = `ENTRY ${config.enabled ? 'ON' : 'OFF'}`;
           statusText.textContent = worker.state === 'ERROR'
             ? `${modeLabel} · WORKER ERROR: ${worker.last_error}`
             : `${modeLabel} · WORKER ${worker.state.replaceAll('_',' ')}`;
           card.querySelector('.run').disabled = !config.enabled;
           const result = card.querySelector('.last-result');
-          if (id === 'profile_5_h3_shadow') {
-            const latest = worker.last_result;
-            result.textContent = latest
-              ? `Last cycle: ${Object.keys(latest.instruments || {}).length} markets checked, ${latest.checkpoints ?? 0} checkpoints, ${latest.closed_trades ?? 0} total closed paper trades.`
-              : 'No completed shadow cycle recorded yet.';
+          const latest = worker.last_result;
+          const risk = latest?.risk_management;
+          if (latest?.instruments) {
+            const outcomes = Object.entries(latest.instruments).map(([instrument, value]) =>
+              `${instrument.replace('_','/')}: ${shortOutcome(value.entry_results?.[id]?.status).toLowerCase()}`
+            );
+            result.textContent = `Last cycle: ${outcomes.join('; ')}. Exit engine checked ${risk?.open_positions_checked ?? 0} open position(s) and created ${risk?.exit_actions_created ?? 0} adjustment(s).`;
           } else {
-            const latest = worker.last_result;
             const entry = latest?.entry_results?.[id];
-            const risk = latest?.risk_management;
             result.textContent = latest
               ? `Last cycle: ${outcomeText(entry?.status)} Exit engine checked ${risk?.open_positions_checked ?? 0} open position(s) and created ${risk?.exit_actions_created ?? 0} adjustment(s).`
               : 'No completed rule cycle recorded yet.';
           }
         });
+        renderRulePairs(data.rule_pairs, data.workers.rule_based);
+        renderProfilePairEditors(data.rule_pairs);
         renderActivity(data.activity || []);
+        renderPositions(data.open_positions || []);
+        document.querySelector('#positions-refresh').textContent = `Updated ${new Date().toLocaleTimeString()}`;
         document.querySelector('#refreshed').textContent = `Updated ${new Date().toLocaleTimeString()}`;
         firstLoad = false;
       } catch (error) { toast(error.message, true); }
@@ -285,7 +598,7 @@
     cards.forEach(card => {
       card.querySelector('.save').addEventListener('click', async event => {
         const button=event.currentTarget, parameters={};
-        card.querySelectorAll('input[type=number]').forEach(input => parameters[input.name]=Number(input.value));
+        card.querySelector('.fields').querySelectorAll('input[type=number]').forEach(input => parameters[input.name]=Number(input.value));
         button.disabled=true;
         try {
           const response=await fetch(`/api/strategies/${card.dataset.strategy}`, {method:'PATCH', headers:{'Content-Type':'application/json','X-QuantBrain-Control-Token':token}, body:JSON.stringify({parameters})});

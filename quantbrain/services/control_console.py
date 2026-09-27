@@ -24,9 +24,17 @@ from quantbrain.brokers.oanda import OandaBroker, OandaConfig
 from quantbrain.control import STRATEGY_IDS, StrategyControlStore
 from quantbrain.observability import configure_logging, log_event, logging_settings_from_environment
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings, OandaH3ShadowTrader
+from quantbrain.services.oanda_multi_currency_trend import OandaMultiCurrencyTrendTrader
 from quantbrain.services.oanda_rule_based_trend import (
     OandaRuleBasedTrendTrader,
     RuleBasedOandaSettings,
+    _dependent_price,
+    _profile_for_magic,
+    _trade_identity,
+)
+from quantbrain.strategies.rule_based_trend_presets import (
+    RuleBasedPortfolioParameters,
+    load_rule_based_portfolio,
 )
 
 
@@ -64,6 +72,7 @@ class PracticeStrategySupervisor:
         store: StrategyControlStore,
         rule_settings: RuleBasedOandaSettings,
         shadow_settings: OandaH3ShadowSettings,
+        rule_portfolio: RuleBasedPortfolioParameters | None = None,
     ) -> None:
         if broker.config.environment != "practice" or shadow_broker.config.environment != "practice":
             raise ValueError("the control console only supports OANDA practice accounts")
@@ -73,7 +82,12 @@ class PracticeStrategySupervisor:
         self.store = store
         self._base_rule_settings = rule_settings
         self._base_shadow_settings = shadow_settings
-        self._rule_trader = OandaRuleBasedTrendTrader(broker, rule_settings)
+        self._rule_trader = (
+            OandaMultiCurrencyTrendTrader(broker, rule_settings, rule_portfolio)
+            if rule_portfolio is not None
+            else OandaRuleBasedTrendTrader(broker, rule_settings)
+        )
+        self.store.configure_rule_pairs(self._pair_control_defaults())
         self._shadow_trader = OandaH3ShadowTrader(shadow_broker, shadow_settings)
         self._lock = threading.RLock()
         self._cycle_lock = threading.RLock()
@@ -92,6 +106,32 @@ class PracticeStrategySupervisor:
         self.broker.config = replace(
             self.broker.config, allow_order_submission=persisted_execution
         )
+
+    def _pair_control_defaults(self) -> dict[str, dict[str, Any]]:
+        if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
+            pairs = self._rule_trader.portfolio.pairs
+        else:
+            pairs = (self._rule_trader.parameters,)
+        defaults: dict[str, dict[str, Any]] = {}
+        for pair in pairs:
+            configured_profiles = (
+                pair.enabled_profiles
+                if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader)
+                else (1, 2)
+            )
+            defaults[pair.instrument] = {
+                f"profile_{profile}": {
+                    "enabled": profile in configured_profiles,
+                    "parameters": {
+                        "units": pair.units_for_profile(profile),
+                        "risk_multiplier": pair.risk_for_profile(profile),
+                        "entries": asdict(pair.entries),
+                        "exits": asdict(pair.exits),
+                    },
+                }
+                for profile in (1, 2)
+            }
+        return defaults
 
     def start(self) -> None:
         if self._thread is not None:
@@ -201,6 +241,35 @@ class PracticeStrategySupervisor:
             self._account_cache = (now, payload)
         return dict(payload)
 
+    def open_positions(self) -> list[dict[str, Any]]:
+        try:
+            trades = self.broker.get_open_trades()
+        except Exception as exc:
+            return [{"error": str(exc)}]
+        positions: list[dict[str, Any]] = []
+        for trade in trades:
+            identity = _trade_identity(trade)
+            magic = identity[1] if identity else None
+            profile = _profile_for_magic(magic) if magic is not None else None
+            current_units = float(trade.get("currentUnits", 0.0))
+            positions.append(
+                {
+                    "trade_id": trade.get("id"),
+                    "instrument": trade.get("instrument"),
+                    "side": "BUY" if current_units > 0 else "SELL",
+                    "units": abs(current_units),
+                    "entry_price": trade.get("price"),
+                    "open_time": trade.get("openTime"),
+                    "unrealized_pl": trade.get("unrealizedPL"),
+                    "stop_loss": _dependent_price(trade, "stopLossOrder") or None,
+                    "take_profit": _dependent_price(trade, "takeProfitOrder") or None,
+                    "profile": profile,
+                    "magic": magic,
+                    "managed": profile is not None,
+                }
+            )
+        return positions
+
     def public_status(self) -> dict[str, Any]:
         control = self.store.load()
         with self._lock:
@@ -211,6 +280,8 @@ class PracticeStrategySupervisor:
             "control": control,
             "workers": workers,
             "activity": activity,
+            "open_positions": self.open_positions(),
+            "rule_pairs": self.rule_pair_status(),
             "safety": {
                 "practice_only": True,
                 "disabled_rule_strategy_behavior": (
@@ -218,6 +289,46 @@ class PracticeStrategySupervisor:
                 ),
                 "h3_shadow_can_submit_orders": False,
             },
+        }
+
+    def rule_pair_status(self) -> dict[str, Any]:
+        pair_profiles = self.store.load()["pair_profiles"]
+        if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
+            return {
+                "mode": "MULTI_CURRENCY",
+                "pairs": [
+                    {
+                        "instrument": instrument,
+                        "configured_profiles": list(
+                            profile
+                            for profile in (1, 2)
+                            if pair_profiles[instrument][f"profile_{profile}"]["enabled"]
+                        ),
+                        "active_profiles": list(trader.settings.enabled_profiles),
+                        "profile_1_units": trader.settings.units_for_profile(1),
+                        "profile_2_units": trader.settings.units_for_profile(2),
+                        "profile_1_risk_multiplier": trader.settings.risk_for_profile(1),
+                        "profile_2_risk_multiplier": trader.settings.risk_for_profile(2),
+                        "profiles": pair_profiles[instrument],
+                    }
+                    for instrument, trader in self._rule_trader.traders.items()
+                ],
+            }
+        settings = self._rule_trader.settings
+        return {
+            "mode": "SINGLE_CURRENCY",
+            "pairs": [
+                {
+                    "instrument": settings.instrument,
+                    "configured_profiles": [1, 2],
+                    "active_profiles": list(settings.enabled_profiles),
+                    "profile_1_units": settings.units_for_profile(1),
+                    "profile_2_units": settings.units_for_profile(2),
+                    "profile_1_risk_multiplier": settings.risk_for_profile(1),
+                    "profile_2_risk_multiplier": settings.risk_for_profile(2),
+                    "profiles": pair_profiles[settings.instrument],
+                }
+            ],
         }
 
     def _scheduler(self) -> None:
@@ -238,14 +349,46 @@ class PracticeStrategySupervisor:
                 )
                 p1 = strategies["profile_1"]["parameters"]
                 p2 = strategies["profile_2"]["parameters"]
-                self._rule_trader.settings = replace(
-                    self._base_rule_settings,
-                    enabled_profiles=enabled,
-                    profile_1_units=float(p1["units"]),
-                    profile_2_units=float(p2["units"]),
-                    profile_1_risk_multiplier=float(p1["risk_multiplier"]),
-                    profile_2_risk_multiplier=float(p2["risk_multiplier"]),
-                )
+                if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
+                    self._rule_trader.apply_pair_profile_controls(
+                        state["pair_profiles"]
+                    )
+                    self._rule_trader.apply_profile_controls(
+                        enabled,
+                        float(p1["units"]),
+                        float(p2["units"]),
+                        float(p1["risk_multiplier"]),
+                        float(p2["risk_multiplier"]),
+                    )
+                else:
+                    instrument = self._rule_trader.settings.instrument
+                    profiles = state["pair_profiles"][instrument]
+                    for profile in (1, 2):
+                        parameters = profiles[f"profile_{profile}"]["parameters"]
+                        self._rule_trader.configure_profile_parameters(
+                            profile,
+                            entry_parameters=parameters["entries"],
+                            exit_parameters=parameters["exits"],
+                        )
+                    self._rule_trader.apply_profile_controls(
+                        tuple(
+                            profile
+                            for profile in enabled
+                            if profiles[f"profile_{profile}"]["enabled"]
+                        ),
+                        float(profiles["profile_1"]["parameters"]["units"])
+                        * float(p1["units"])
+                        / self._base_rule_settings.units_for_profile(1),
+                        float(profiles["profile_2"]["parameters"]["units"])
+                        * float(p2["units"])
+                        / self._base_rule_settings.units_for_profile(2),
+                        float(profiles["profile_1"]["parameters"]["risk_multiplier"])
+                        * float(p1["risk_multiplier"])
+                        / self._base_rule_settings.risk_for_profile(1),
+                        float(profiles["profile_2"]["parameters"]["risk_multiplier"])
+                        * float(p2["risk_multiplier"])
+                        / self._base_rule_settings.risk_for_profile(2),
+                    )
                 self._run_worker("rule_based", self._rule_trader.run_once)
                 next_rule = time.monotonic() + self._base_rule_settings.poll_seconds
             shadow = strategies["profile_5_h3_shadow"]
@@ -308,6 +451,8 @@ class PracticeStrategySupervisor:
                 status.last_completed_at = _utc_now()
             message, details = self._completed_activity(name, result)
             self.record_activity(name, "INFO", message, details)
+            if name == "rule_based":
+                self._record_exit_activity(result.get("actions", []))
 
     @staticmethod
     def _worker_started_message(name: str) -> str:
@@ -317,11 +462,61 @@ class PracticeStrategySupervisor:
             else "Profile 5 H3 shadow evaluation started"
         )
 
+    def _record_exit_activity(self, actions: list[Mapping[str, Any]]) -> None:
+        for action in actions:
+            kind = action.get("kind")
+            suffix = " [dry run]" if action.get("dry_run") else ""
+            if kind == "EXIT_CLOSE":
+                message = (
+                    f"Exit strategy closed {action.get('instrument', 'unknown pair')} "
+                    f"trade {action.get('trade_id')} "
+                    f"(reason: {action.get('reason')}){suffix}"
+                )
+            elif kind == "EXIT_REPLACE":
+                message = (
+                    f"Exit strategy updated {action.get('instrument', 'unknown pair')} "
+                    f"trade {action.get('trade_id')} — "
+                    f"stop-loss {action.get('stop_loss')}, take-profit {action.get('take_profit')} "
+                    f"(reason: {action.get('reason')}){suffix}"
+                )
+            elif kind == "PENDING_CANCEL":
+                message = (
+                    f"{action.get('instrument', 'Unknown pair')} pending entry order "
+                    f"{action.get('order_id')} cancelled "
+                    f"(Profile {action.get('profile')} entries disabled){suffix}"
+                )
+            elif kind == "ENTRY":
+                message = (
+                    f"{action.get('instrument', 'Unknown pair')} Profile "
+                    f"{action.get('profile')} {action.get('side')} "
+                    f"{action.get('order_type')} entry action created{suffix}"
+                )
+            else:
+                continue
+            source = "entry_management" if kind == "ENTRY" else "exit_management"
+            self.record_activity(source, "INFO", message, dict(action))
+
     @staticmethod
     def _completed_activity(
         name: str, result: Mapping[str, Any]
     ) -> tuple[str, dict[str, Any]]:
         if name == "rule_based":
+            instruments = result.get("instruments")
+            if isinstance(instruments, Mapping):
+                errors = dict(result.get("instrument_errors", {}))
+                risk = dict(result.get("risk_management", {}))
+                actions = list(result.get("actions", []))
+                message = (
+                    f"Rule cycle complete — {len(instruments)} pair(s) checked; "
+                    f"{risk.get('open_positions_checked', 0)} open position(s) checked; "
+                    f"{len(actions)} action(s); {len(errors)} pair error(s)."
+                )
+                return message, {
+                    "instruments": instruments,
+                    "instrument_errors": errors,
+                    "risk_management": risk,
+                    "actions": actions,
+                }
             labels = {
                 "ENTRY_DISABLED": "entry off",
                 "CRITERIA_NOT_MET": "criteria not met",
@@ -385,7 +580,9 @@ class ConsoleApplication:
         changed = state["strategies"][strategy_id]
         description: list[str] = []
         if "enabled" in body:
-            description.append("enabled" if changed["enabled"] else "disabled")
+            description.append(
+                "entries enabled" if changed["enabled"] else "entries disabled"
+            )
         if "parameters" in body:
             description.append("parameters saved")
         self.supervisor.record_activity(
@@ -406,6 +603,41 @@ class ConsoleApplication:
             strategy_id=strategy_id,
             enabled=changed["enabled"],
             parameters=changed["parameters"],
+            control_revision=state["revision"],
+        )
+        return state
+
+    def update_pair_profile(
+        self, instrument: str, profile: int, body: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        state = self.store.update_pair_profile(instrument, profile, body)
+        self.supervisor.configuration_changed()
+        changed = state["pair_profiles"][instrument][f"profile_{profile}"]
+        description: list[str] = []
+        if "enabled" in body:
+            description.append(
+                "entries enabled" if changed["enabled"] else "entries disabled"
+            )
+        if "parameters" in body:
+            description.append("parameters saved")
+        self.supervisor.record_activity(
+            "control",
+            "INFO",
+            f"{instrument} P{profile} — {', '.join(description)}.",
+            {
+                "instrument": instrument,
+                "profile": profile,
+                "enabled": changed["enabled"],
+                "control_revision": state["revision"],
+            },
+        )
+        log_event(
+            LOGGER,
+            logging.INFO,
+            "console.pair_profile.updated",
+            instrument=instrument,
+            profile=profile,
+            enabled=changed["enabled"],
             control_revision=state["revision"],
         )
         return state
@@ -446,6 +678,26 @@ def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler
                 try:
                     body = self._read_json()
                     state = application.set_practice_execution(body)
+                except (ValueError, json.JSONDecodeError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, {"control": state})
+                return
+            if path.startswith("/api/pairs/"):
+                if not self._authorized():
+                    return
+                parts = path.strip("/").split("/")
+                if (
+                    len(parts) != 5
+                    or parts[:2] != ["api", "pairs"]
+                    or parts[3] != "profiles"
+                ):
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                    return
+                try:
+                    profile = int(parts[4])
+                    body = self._read_json()
+                    state = application.update_pair_profile(parts[2], profile, body)
                 except (ValueError, json.JSONDecodeError) as exc:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
@@ -566,8 +818,19 @@ def build_application() -> ConsoleApplication:
         maximum_coverage_gap_seconds=float(os.getenv("QB_H3_SHADOW_MAX_COVERAGE_GAP_SECONDS", "900")),
         state_path=Path(os.getenv("QB_H3_SHADOW_STATE_PATH", "logs/oanda_h3_shadow_state.json")),
     )
+    pair_config_path = os.getenv("QB_RULE_PAIR_CONFIG_PATH", "").strip()
+    rule_portfolio = (
+        load_rule_based_portfolio(pair_config_path) if pair_config_path else None
+    )
     return ConsoleApplication(
-        PracticeStrategySupervisor(broker, shadow_broker, store, rule_settings, shadow_settings)
+        PracticeStrategySupervisor(
+            broker,
+            shadow_broker,
+            store,
+            rule_settings,
+            shadow_settings,
+            rule_portfolio,
+        )
     )
 
 

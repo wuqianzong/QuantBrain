@@ -1,0 +1,146 @@
+"""Versioned, strict parameter presets for multi-currency P1/P2 operation."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields
+import json
+from pathlib import Path
+import re
+from typing import Any, Mapping, TypeVar
+
+from quantbrain.market.snapshots import SnapshotParameters
+from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
+from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
+
+
+PAIR_CONFIG_SCHEMA_VERSION = 1
+_INSTRUMENT = re.compile(r"^[A-Z0-9]+_[A-Z0-9]+$")
+T = TypeVar("T")
+
+
+def _strict_dataclass(cls: type[T], value: Mapping[str, Any], name: str) -> T:
+    allowed = {item.name for item in fields(cls)}
+    unknown = set(value) - allowed
+    if unknown:
+        raise ValueError(f"unknown {name} parameters: {', '.join(sorted(unknown))}")
+    payload = dict(value)
+    for key in ("scope_ma_periods", "trend_windows"):
+        if key in payload:
+            payload[key] = tuple(
+                tuple(item) if isinstance(item, list) else item for item in payload[key]
+            )
+    return cls(**payload)
+
+
+@dataclass(frozen=True)
+class RuleBasedPairParameters:
+    """Complete independently reproducible configuration for one instrument."""
+
+    instrument: str = "EUR_USD"
+    enabled_profiles: tuple[int, ...] = (1, 2)
+    profile_1_units: float = 1000.0
+    profile_2_units: float = 1000.0
+    profile_1_risk_multiplier: float = 1.0
+    profile_2_risk_multiplier: float = 1.0
+    candle_count: int = 1500
+    candle_price: str = "B"
+    trade_macd_lookback: int = 3
+    compared_macd_lookback: int = 3
+    macd_shift: int = 1
+    entries: RuleBasedTrendConfig = RuleBasedTrendConfig()
+    exits: RuleBasedExitConfig = RuleBasedExitConfig()
+    snapshots: SnapshotParameters = SnapshotParameters()
+
+    def __post_init__(self) -> None:
+        if not _INSTRUMENT.fullmatch(self.instrument):
+            raise ValueError("instrument must use OANDA BASE_QUOTE notation")
+        if set(self.enabled_profiles) - {1, 2} or len(set(self.enabled_profiles)) != len(self.enabled_profiles):
+            raise ValueError("enabled_profiles may contain each of 1 and 2 once")
+        if min(
+            self.profile_1_units, self.profile_2_units,
+            self.profile_1_risk_multiplier, self.profile_2_risk_multiplier,
+            self.candle_count, self.trade_macd_lookback,
+            self.compared_macd_lookback,
+        ) <= 0 or self.macd_shift < 0:
+            raise ValueError("pair sizes, history, and MACD lookbacks must be valid")
+        if self.candle_count < 260 or self.candle_count > 5000:
+            raise ValueError("candle_count must be between 260 and 5000")
+        minimum = self.snapshots.minimum_candle_count
+        if self.candle_count < minimum:
+            raise ValueError(
+                f"candle_count must be at least {minimum} for the configured indicators"
+            )
+        if self.candle_price not in {"M", "B", "A"}:
+            raise ValueError("candle_price must be M, B, or A")
+
+    def units_for_profile(self, profile: int) -> float:
+        return self.profile_1_units if profile == 1 else self.profile_2_units
+
+    def risk_for_profile(self, profile: int) -> float:
+        return self.profile_1_risk_multiplier if profile == 1 else self.profile_2_risk_multiplier
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "RuleBasedPairParameters":
+        allowed = {item.name for item in fields(cls)}
+        unknown = set(value) - allowed
+        if unknown:
+            raise ValueError(f"unknown pair fields: {', '.join(sorted(unknown))}")
+        payload = dict(value)
+        if "enabled_profiles" in payload:
+            payload["enabled_profiles"] = tuple(payload["enabled_profiles"])
+        payload["entries"] = _strict_dataclass(
+            RuleBasedTrendConfig, payload.get("entries", {}), "entry"
+        )
+        payload["exits"] = _strict_dataclass(
+            RuleBasedExitConfig, payload.get("exits", {}), "exit"
+        )
+        payload["snapshots"] = _strict_dataclass(
+            SnapshotParameters, payload.get("snapshots", {}), "snapshot"
+        )
+        return cls(**payload)
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RuleBasedPortfolioParameters:
+    pairs: tuple[RuleBasedPairParameters, ...]
+    schema_version: int = PAIR_CONFIG_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.schema_version != PAIR_CONFIG_SCHEMA_VERSION:
+            raise ValueError("unsupported P1/P2 pair-config schema version")
+        if not self.pairs:
+            raise ValueError("at least one pair is required")
+        names = [pair.instrument for pair in self.pairs]
+        if len(names) != len(set(names)):
+            raise ValueError("pair instruments must be unique")
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "RuleBasedPortfolioParameters":
+        unknown = set(value) - {"schema_version", "pairs"}
+        if unknown:
+            raise ValueError(f"unknown portfolio fields: {', '.join(sorted(unknown))}")
+        raw_pairs = value.get("pairs")
+        if not isinstance(raw_pairs, list):
+            raise ValueError("pairs must be a list")
+        if any(not isinstance(item, Mapping) for item in raw_pairs):
+            raise ValueError("each pair must be an object")
+        return cls(
+            pairs=tuple(RuleBasedPairParameters.from_mapping(item) for item in raw_pairs),
+            schema_version=int(value.get("schema_version", PAIR_CONFIG_SCHEMA_VERSION)),
+        )
+
+
+def load_rule_based_portfolio(path: str | Path) -> RuleBasedPortfolioParameters:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(payload, Mapping):
+        raise ValueError("P1/P2 pair-config root must be an object")
+    return RuleBasedPortfolioParameters.from_mapping(payload)
+
+
+def legacy_eurusd_parameters() -> RuleBasedPairParameters:
+    """Return the explicit preset that reproduces the pre-refactor defaults."""
+
+    return RuleBasedPairParameters()

@@ -16,7 +16,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
@@ -28,6 +28,7 @@ from quantbrain.observability import configure_logging, log_event, logging_setti
 from quantbrain.strategies.rule_based_trend import (
     MacdCross,
     RuleBasedEntryDecision,
+    RuleBasedTrendConfig,
     RuleBasedTrendContext,
     RuleBasedTrendEntries,
     current_macd_cross,
@@ -38,9 +39,11 @@ from quantbrain.strategies.rule_based_trend_exits import (
     DowntrendExitFamily,
     ExitFamilyContext,
     ManagedPosition,
+    RuleBasedExitConfig,
     SellProfitTrack,
     UptrendExitFamily,
 )
+from quantbrain.strategies.rule_based_trend_presets import RuleBasedPairParameters
 
 
 LOGGER = logging.getLogger("quantbrain.oanda_rule_based_trend")
@@ -79,6 +82,7 @@ class RuleBasedOandaSettings:
     profile_2_units: float | None = None
     profile_1_risk_multiplier: float | None = None
     profile_2_risk_multiplier: float | None = None
+    namespace_instrument_client_ids: bool = False
 
     def __post_init__(self) -> None:
         if not self.instrument or self.units <= 0 or self.risk_multiplier <= 0:
@@ -144,16 +148,73 @@ class RuleBasedStateStore:
 
 
 class OandaRuleBasedTrendTrader:
-    def __init__(self, broker: RuleBasedBroker, settings: RuleBasedOandaSettings | None = None) -> None:
+    def __init__(
+        self,
+        broker: RuleBasedBroker,
+        settings: RuleBasedOandaSettings | None = None,
+        parameters: RuleBasedPairParameters | None = None,
+    ) -> None:
         self.broker = broker
         self.settings = settings or RuleBasedOandaSettings()
-        self.builder = QuantBrainSnapshotBuilder()
-        self.entries = RuleBasedTrendEntries()
+        self.parameters = parameters or RuleBasedPairParameters(
+            instrument=self.settings.instrument,
+            enabled_profiles=self.settings.enabled_profiles,
+            profile_1_units=self.settings.units_for_profile(1),
+            profile_2_units=self.settings.units_for_profile(2),
+            profile_1_risk_multiplier=self.settings.risk_for_profile(1),
+            profile_2_risk_multiplier=self.settings.risk_for_profile(2),
+            candle_count=self.settings.candle_count,
+            candle_price=self.settings.candle_price,
+        )
+        if self.parameters.instrument != self.settings.instrument:
+            raise ValueError("pair parameters and runtime settings must use the same instrument")
+        self.builder = QuantBrainSnapshotBuilder(parameters=self.parameters.snapshots)
+        self.entries = RuleBasedTrendEntries(self.parameters.entries)
+        self.entry_engines = {
+            1: RuleBasedTrendEntries(self.parameters.entries),
+            2: RuleBasedTrendEntries(self.parameters.entries),
+        }
+        self.exit_configs = {
+            1: self.parameters.exits,
+            2: self.parameters.exits,
+        }
         self.uptrend_exit = UptrendExitFamily()
         self.downtrend_exit = DowntrendExitFamily()
         self.store = RuleBasedStateStore(self.settings.state_path)
         self._display_precision: int | None = None
         self._hedging_enabled: bool | None = None
+
+    def configure_profile_parameters(
+        self,
+        profile: int,
+        *,
+        entry_parameters: Mapping[str, Any],
+        exit_parameters: Mapping[str, Any],
+    ) -> None:
+        if profile not in {1, 2}:
+            raise ValueError("profile must be 1 or 2")
+        entry_config = RuleBasedTrendConfig(**entry_parameters)
+        exit_config = RuleBasedExitConfig(**exit_parameters)
+        self.entry_engines[profile] = RuleBasedTrendEntries(entry_config)
+        self.exit_configs[profile] = exit_config
+
+    def apply_profile_controls(
+        self,
+        enabled_profiles: tuple[int, ...],
+        profile_1_units: float,
+        profile_2_units: float,
+        profile_1_risk_multiplier: float,
+        profile_2_risk_multiplier: float,
+    ) -> None:
+        """Apply the live console controls without rebuilding indicator state."""
+        self.settings = replace(
+            self.settings,
+            enabled_profiles=enabled_profiles,
+            profile_1_units=profile_1_units,
+            profile_2_units=profile_2_units,
+            profile_1_risk_multiplier=profile_1_risk_multiplier,
+            profile_2_risk_multiplier=profile_2_risk_multiplier,
+        )
 
     def run_once(self) -> Mapping[str, Any]:
         cycle_id = uuid.uuid4().hex
@@ -168,7 +229,17 @@ class OandaRuleBasedTrendTrader:
 
         for timeframe, snapshot in (("M5", market["M5"]), ("M15", market["M15"])):
             previous = MacdCross(state["macd_cross"].get(timeframe, MacdCross.UNCERTAIN.value))
-            updated = current_macd_cross(snapshot, previous)
+            lookback = (
+                self.parameters.trade_macd_lookback
+                if timeframe == "M5"
+                else self.parameters.compared_macd_lookback
+            )
+            updated = current_macd_cross(
+                snapshot,
+                previous,
+                processed_candle_lookback=lookback,
+                shift=self.parameters.macd_shift,
+            )
             if updated is not previous:
                 state["macd_cross"][timeframe] = updated.value
                 state_changed = True
@@ -197,7 +268,10 @@ class OandaRuleBasedTrendTrader:
         )
         quote = market["quote"]
         h4_bar = market["H4"]["candles"][-1]["time"]
-        for profile, evaluator in ((1, self.entries.profile1), (2, self.entries.profile2)):
+        for profile, evaluator in (
+            (1, self.entry_engines[1].profile1),
+            (2, self.entry_engines[2].profile2),
+        ):
             if profile not in self.settings.enabled_profiles:
                 continue
             decision = evaluator(context, quote)
@@ -233,10 +307,14 @@ class OandaRuleBasedTrendTrader:
             "entry_results": entry_results,
             "risk_management": {
                 "open_positions_checked": sum(
-                    1 for item in open_trades if _trade_identity(item) is not None
+                    1
+                    for item in open_trades
+                    if self._is_current_instrument(item) and _trade_identity(item) is not None
                 ),
                 "pending_entries_observed": sum(
-                    1 for item in pending_orders if _trade_identity(item) is not None
+                    1
+                    for item in pending_orders
+                    if self._is_current_instrument(item) and _trade_identity(item) is not None
                 ),
                 "exit_actions_created": sum(
                     1 for item in actions if str(item.get("kind", "")).startswith("EXIT_")
@@ -255,6 +333,8 @@ class OandaRuleBasedTrendTrader:
     ) -> list[dict[str, Any]]:
         actions: list[dict[str, Any]] = []
         for order in pending_orders:
+            if not self._is_current_instrument(order):
+                continue
             identity = _trade_identity(order)
             if identity is None:
                 continue
@@ -268,6 +348,7 @@ class OandaRuleBasedTrendTrader:
                 "kind": "PENDING_CANCEL",
                 "order_id": order_id,
                 "profile": profile,
+                "instrument": self.settings.instrument,
                 "reason": "strategy_entries_disabled",
             }
             if self.broker.config.allow_order_submission:
@@ -275,6 +356,16 @@ class OandaRuleBasedTrendTrader:
                 action["cancelled"] = True
             else:
                 action["dry_run"] = True
+            log_event(
+                LOGGER,
+                logging.INFO,
+                "exit_management.pending_cancel",
+                order_id=order_id,
+                magic=magic,
+                profile=profile,
+                reason="strategy_entries_disabled",
+                dry_run=bool(action.get("dry_run", False)),
+            )
             actions.append(action)
         return actions
 
@@ -285,7 +376,12 @@ class OandaRuleBasedTrendTrader:
             ))
             for timeframe in ("M5", "M15", "M30", "H4")
         }
-        scope = select_legacy_scope(candles["M30"], candles["H4"])
+        scope = select_legacy_scope(
+            candles["M30"],
+            candles["H4"],
+            shift=self.parameters.entries.scope_shift,
+            periods=self.parameters.entries.scope_ma_periods,
+        )
         snapshots = {timeframe: self.builder.build(series, timeframe) for timeframe, series in candles.items()}
         return {**snapshots, "scope": scope, "quote": self.broker.get_quote(self.settings.instrument)}
 
@@ -301,6 +397,8 @@ class OandaRuleBasedTrendTrader:
         active_ids: set[str] = set()
         quote: Quote = market["quote"]
         for trade in open_trades:
+            if not self._is_current_instrument(trade):
+                continue
             identity = _trade_identity(trade)
             if identity is None:
                 continue
@@ -336,6 +434,7 @@ class OandaRuleBasedTrendTrader:
                 market[market["scope"]],
                 market["H4"],
                 self.settings.risk_for_profile(profile),
+                config=self.exit_configs[profile],
             )
             if profile == 1:
                 decision = self.uptrend_exit.evaluate(position, context)
@@ -348,7 +447,7 @@ class OandaRuleBasedTrendTrader:
                     changed = True
             if decision is None:
                 continue
-            action = {"kind": "EXIT_CLOSE" if decision.close_immediately else "EXIT_REPLACE", "trade_id": trade_id, "reason": decision.reason, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
+            action = {"kind": "EXIT_CLOSE" if decision.close_immediately else "EXIT_REPLACE", "trade_id": trade_id, "instrument": self.settings.instrument, "reason": decision.reason, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
             if self.broker.config.allow_order_submission:
                 if decision.close_immediately:
                     self.broker.close_trade(trade_id)
@@ -361,6 +460,24 @@ class OandaRuleBasedTrendTrader:
                     )
             else:
                 action["dry_run"] = True
+            log_event(
+                LOGGER,
+                logging.INFO,
+                "exit_management.action",
+                trade_id=trade_id,
+                magic=magic,
+                profile=profile,
+                instrument=position.instrument,
+                side=side.value,
+                entry_price=position.entry_price,
+                current_price=position.current_price,
+                kind=action["kind"],
+                reason=decision.reason,
+                previous_stop_loss=position.stop_loss,
+                stop_loss=decision.stop_loss,
+                take_profit=decision.take_profit,
+                dry_run=bool(action.get("dry_run", False)),
+            )
             actions.append(action)
         stale = set(state["trades"]) - active_ids
         for trade_id in stale:
@@ -382,6 +499,8 @@ class OandaRuleBasedTrendTrader:
         if state["last_exit_h4_bar"].get(str(magic)) == h4_bar:
             return True
         for item in (*trades, *orders):
+            if not self._is_current_instrument(item):
+                continue
             identity = _trade_identity(item)
             timestamp = item.get("openTime", item.get("createTime", ""))
             if identity:
@@ -393,7 +512,10 @@ class OandaRuleBasedTrendTrader:
 
     def _submit_entry(self, decision: RuleBasedEntryDecision, h4_bar: str) -> dict[str, Any]:
         stamp = re.sub(r"[^0-9]", "", h4_bar)[:12]
-        client_id = f"qb-rbt-p{decision.profile}-{stamp}"
+        namespace = ""
+        if self.settings.namespace_instrument_client_ids:
+            namespace = f"-{self.settings.instrument.lower().replace('_', '')}"
+        client_id = f"qb-rbt{namespace}-p{decision.profile}-{stamp}"
         expires = datetime.now(timezone.utc) + timedelta(minutes=decision.expiration_minutes)
         intent = OrderIntent(
             strategy_id=STRATEGY_TAGS[decision.profile],
@@ -411,13 +533,17 @@ class OandaRuleBasedTrendTrader:
             gtd_time=expires.isoformat().replace("+00:00", "Z") if decision.order_type.value == "LIMIT" else None,
             metadata={"legacy_magic": decision.legacy_magic, "profile": decision.profile},
         )
-        action = {"kind": "ENTRY", "profile": decision.profile, "side": decision.side.value, "order_type": decision.order_type.value, "client_order_id": client_id, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
+        action = {"kind": "ENTRY", "profile": decision.profile, "instrument": self.settings.instrument, "side": decision.side.value, "order_type": decision.order_type.value, "client_order_id": client_id, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
         if self.broker.config.allow_order_submission:
             execution = self.broker.submit_order(intent)
             action.update({"accepted": execution.accepted, "broker_order_id": execution.broker_order_id})
         else:
             action["dry_run"] = True
         return action
+
+    def _is_current_instrument(self, item: Mapping[str, Any]) -> bool:
+        instrument = item.get("instrument")
+        return instrument is None or str(instrument) == self.settings.instrument
 
     def _round_price(self, price: float | None) -> float | None:
         if price is None:
@@ -502,7 +628,7 @@ def _h4_bars_open(opened_at: str, h4_candles: Sequence[Mapping[str, Any]]) -> in
     return max(0, len(starts) - 1 - opened_index)
 
 
-def build_from_environment() -> OandaRuleBasedTrendTrader:
+def build_from_environment() -> Any:
     account_id = os.getenv("OANDA_ACCOUNT_ID", "").strip()
     api_token = os.getenv("OANDA_API_TOKEN", "").strip()
     if not account_id or not api_token:
@@ -521,6 +647,16 @@ def build_from_environment() -> OandaRuleBasedTrendTrader:
         poll_seconds=float(os.getenv("QB_RULE_POLL_SECONDS", "60")),
         state_path=Path(os.getenv("QB_RULE_STATE_PATH", "logs/oanda_rule_based_state.json")),
     )
+    pair_config_path = os.getenv("QB_RULE_PAIR_CONFIG_PATH", "").strip()
+    if pair_config_path:
+        # Import here to avoid a module cycle: the portfolio runner composes
+        # this single-pair trader.
+        from quantbrain.services.oanda_multi_currency_trend import OandaMultiCurrencyTrendTrader
+        from quantbrain.strategies.rule_based_trend_presets import load_rule_based_portfolio
+
+        return OandaMultiCurrencyTrendTrader(
+            broker, settings, load_rule_based_portfolio(pair_config_path)
+        )
     return OandaRuleBasedTrendTrader(broker, settings)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from quantbrain.domain import Candle
@@ -33,6 +34,78 @@ TIMEFRAME_IDS = {
 }
 
 
+@dataclass(frozen=True)
+class SnapshotParameters:
+    """Indicator contract for one P1/P2 instrument preset.
+
+    Defaults reproduce the legacy EUR/USD snapshot exactly.  The historically
+    misleading field names remain part of the strategy contract: ``ema_50`` and
+    ``ema_100`` use SMA, while ``lwa_240`` uses EMA.
+    """
+
+    output_bars: int = 50
+    ma_5_period: int = 5
+    sma_25_period: int = 25
+    legacy_ema_50_period: int = 50
+    legacy_ema_100_period: int = 100
+    ema_200_period: int = 200
+    legacy_lwa_240_period: int = 240
+    rsi_period: int = 14
+    macd_fast_period: int = 10
+    macd_slow_period: int = 21
+    macd_signal_period: int = 7
+    adx_period: int = 14
+    bollinger_period: int = 20
+    bollinger_deviations: float = 2.0
+    atr_period: int = 14
+    historical_reference_shift: int = 100
+    trend_windows: tuple[tuple[int, int], ...] = (
+        (47, 49), (46, 48), (35, 48), (10, 49), (0, 48)
+    )
+
+    def __post_init__(self) -> None:
+        periods = (
+            self.ma_5_period, self.sma_25_period, self.legacy_ema_50_period,
+            self.legacy_ema_100_period, self.ema_200_period,
+            self.legacy_lwa_240_period, self.rsi_period,
+            self.macd_fast_period, self.macd_slow_period,
+            self.macd_signal_period, self.adx_period, self.bollinger_period,
+            self.atr_period, self.historical_reference_shift,
+        )
+        if min(periods) <= 0 or self.output_bars < 25:
+            raise ValueError("snapshot periods must be positive and output_bars at least 25")
+        if self.macd_fast_period >= self.macd_slow_period:
+            raise ValueError("MACD fast period must be shorter than slow period")
+        if self.bollinger_deviations <= 0:
+            raise ValueError("Bollinger deviations must be positive")
+        if len(self.trend_windows) != 5:
+            raise ValueError("the P1/P2 contract requires five trend windows")
+        for start, end in self.trend_windows:
+            if start < 0 or end < start or end >= self.output_bars:
+                raise ValueError("trend windows must fit inside output_bars")
+
+    @property
+    def minimum_candle_count(self) -> int:
+        longest_period = max(
+            self.ma_5_period,
+            self.sma_25_period,
+            self.legacy_ema_50_period,
+            self.legacy_ema_100_period,
+            self.ema_200_period,
+            self.legacy_lwa_240_period,
+            self.rsi_period,
+            self.macd_slow_period + self.macd_signal_period,
+            self.adx_period * 2,
+            self.bollinger_period,
+            self.atr_period,
+        )
+        return max(
+            260,
+            longest_period + self.output_bars - 1,
+            self.historical_reference_shift + 1,
+        )
+
+
 class QuantBrainSnapshotBuilder:
     """Translate broker candles into the schema currently emitted by MQL5.
 
@@ -42,16 +115,26 @@ class QuantBrainSnapshotBuilder:
     fields requires model retraining and is therefore deferred.
     """
 
-    def __init__(self, output_bars: int = 50) -> None:
-        if output_bars < 25:
-            raise ValueError("at least 25 output bars are required")
-        self.output_bars = output_bars
+    def __init__(
+        self,
+        output_bars: int = 50,
+        parameters: SnapshotParameters | None = None,
+    ) -> None:
+        # Keep the positional output_bars API for existing callers.  Pair
+        # presets use ``parameters`` and may not also override it positionally.
+        if parameters is not None and output_bars != 50:
+            raise ValueError("pass output_bars through SnapshotParameters")
+        self.parameters = parameters or SnapshotParameters(output_bars=output_bars)
+        self.output_bars = self.parameters.output_bars
 
     def build(self, candles: Sequence[Candle], granularity: str) -> dict[str, Any]:
         if granularity not in TIMEFRAME_IDS:
             raise ValueError(f"unsupported granularity: {granularity}")
-        if len(candles) < 260:
-            raise ValueError("at least 260 chronological candles are required for indicator warm-up")
+        minimum = self.parameters.minimum_candle_count
+        if len(candles) < minimum:
+            raise ValueError(
+                f"at least {minimum} chronological candles are required for indicator warm-up"
+            )
         if any(candles[index].time > candles[index + 1].time for index in range(len(candles) - 1)):
             raise ValueError("candles must be chronological")
 
@@ -59,21 +142,27 @@ class QuantBrainSnapshotBuilder:
         high = [candle.high for candle in candles]
         low = [candle.low for candle in candles]
 
-        ma_5 = sma(close, 5)
-        sma_25 = sma(close, 25)
-        legacy_ema_50 = sma(close, 50)
-        legacy_ema_100 = sma(close, 100)
-        ema_200 = ema(close, 200)
-        legacy_lwa_240 = ema(close, 240)
-        rsi_values = rsi(close, 14)
-        macd_main, macd_signal, macd_histogram = macd(close, 10, 21, 7)
-        adx_main, plus_di, minus_di = adx(high, low, close, 14)
-        upper, middle, lower = bollinger_bands(close, 20, 2.0)
-        atr_values = atr(high, low, close, 14)
+        p = self.parameters
+        ma_5 = sma(close, p.ma_5_period)
+        sma_25 = sma(close, p.sma_25_period)
+        legacy_ema_50 = sma(close, p.legacy_ema_50_period)
+        legacy_ema_100 = sma(close, p.legacy_ema_100_period)
+        ema_200 = ema(close, p.ema_200_period)
+        legacy_lwa_240 = ema(close, p.legacy_lwa_240_period)
+        rsi_values = rsi(close, p.rsi_period)
+        macd_main, macd_signal, macd_histogram = macd(
+            close, p.macd_fast_period, p.macd_slow_period, p.macd_signal_period
+        )
+        adx_main, plus_di, minus_di = adx(high, low, close, p.adx_period)
+        upper, middle, lower = bollinger_bands(
+            close, p.bollinger_period, p.bollinger_deviations
+        )
+        atr_values = atr(high, low, close, p.atr_period)
 
         count = self.output_bars
         selected_candles = candles[-count:]
-        historical_reference = candles[-101] if len(candles) >= 101 else candles[0]
+        reference_index = p.historical_reference_shift + 1
+        historical_reference = candles[-reference_index] if len(candles) >= reference_index else candles[0]
         snapshot: dict[str, Any] = {
             "time": selected_candles[-1].time,
             "timeframe": TIMEFRAME_IDS[granularity],
@@ -126,7 +215,7 @@ class QuantBrainSnapshotBuilder:
             "atr_trend": snapshot["atr"],
         }
         for field, values in trend_sources.items():
-            snapshot[field] = _legacy_trend_groups(values)
+            snapshot[field] = _trend_groups(values, p.trend_windows)
 
         snapshot["processed_candles"] = _legacy_processed_candles(selected_candles)
 
@@ -150,18 +239,21 @@ class QuantBrainSnapshotBuilder:
 def _legacy_trend_groups(values: Sequence[float]) -> list[dict[str, float | str | int]]:
     """Mirror the five hard-coded MQL5 trendGroup windows."""
 
-    if len(values) < 50:
+    return _trend_groups(values, SnapshotParameters().trend_windows)
+
+
+def _trend_groups(
+    values: Sequence[float], windows: Sequence[tuple[int, int]]
+) -> list[dict[str, float | str | int]]:
+    """Summarize configured windows while retaining the legacy direction rule."""
+
+    required = max(end for _, end in windows) + 1
+    if len(values) < required:
         # SnapshotBuilder historically allowed shorter output windows.  They
         # remain valid for consumers that do not use the legacy rule engine.
         return []
-    values = values[-50:]
-    return [
-        _analyze_legacy_trend(values, 47, 49),
-        _analyze_legacy_trend(values, 46, 48),
-        _analyze_legacy_trend(values, 35, 48),
-        _analyze_legacy_trend(values, 10, 49),
-        _analyze_legacy_trend(values, 0, 48),
-    ]
+    values = values[-required:]
+    return [_analyze_legacy_trend(values, start, end) for start, end in windows]
 
 
 def _analyze_legacy_trend(

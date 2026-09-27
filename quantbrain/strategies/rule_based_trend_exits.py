@@ -7,7 +7,7 @@ family without sharing entry rules.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from typing import Any, Mapping
 
@@ -38,6 +38,74 @@ class ManagedPosition:
 
 
 @dataclass(frozen=True)
+class RuleBasedExitConfig:
+    """Pair/profile exit parameters; defaults reproduce EUR/USD legacy logic."""
+
+    activation_profit_multiple: float = 3.0
+    divergence_profit_multiple: float = 2.0
+    standard_profit_multiple: float = 4.0
+    intermediate_profit_multiple: float = 5.0
+    high_profit_multiple: float = 10.0
+    runner_profit_multiple: float = 15.0
+    maximum_profit_multiple: float = 20.0
+    retained_profit_fraction: float = 0.8
+    early_h4_bars: int = 3
+    standard_h4_bars: int = 8
+    extended_h4_bars: int = 18
+    age_tenths_divisor: int = 10
+    age_hundredths_divisor: int = 100
+    stop_atr_multiple: float = 1.5
+    secondary_stop_atr_multiple: float = 1.0
+    momentum_target_atr_multiple: float = 6.0
+    runner_target_atr_multiple: float = 3.0
+    macd_atr_strength: float = 0.5
+    ibb_extension_atr: float = 1.0
+    runner_di_coefficient_floor: float = 0.5
+    profile1_initial_target_price_distance: float = 0.05
+    profile2_initial_target_price_distance: float = 0.02
+    profile2_macd_price_floor: float = 0.0001
+    rsi_oversold: float = 30.0
+    rsi_deep_oversold: float = 25.0
+    rsi_weak: float = 35.0
+    rsi_high: float = 65.0
+    rsi_overbought: float = 70.0
+    rsi_extreme: float = 75.0
+    adx_up_momentum_min: float = 10.0
+    adx_down_momentum_min: float = 20.0
+    adx_strong: float = 50.0
+    adx_max: float = 60.0
+    di_very_low: float = 3.0
+    di_low: float = 5.0
+    up_minus_di_exit: float = 5.5
+    up_minus_di_below_ema: float = 6.0
+    up_minus_di_dynamic_base: float = 9.0
+    di_standard: float = 10.0
+    ibb_extreme_score: float = 3.5
+    tbw_average_split: float = 5.0
+    processed_extrema_groups: int = 2
+
+    def __post_init__(self) -> None:
+        positive = (
+            self.activation_profit_multiple, self.divergence_profit_multiple,
+            self.standard_profit_multiple, self.intermediate_profit_multiple,
+            self.high_profit_multiple, self.runner_profit_multiple,
+            self.maximum_profit_multiple, self.retained_profit_fraction,
+            self.early_h4_bars, self.standard_h4_bars, self.extended_h4_bars,
+            self.age_tenths_divisor, self.age_hundredths_divisor,
+            self.stop_atr_multiple, self.secondary_stop_atr_multiple,
+            self.momentum_target_atr_multiple,
+            self.runner_target_atr_multiple, self.macd_atr_strength,
+            self.ibb_extension_atr, self.runner_di_coefficient_floor,
+            self.profile1_initial_target_price_distance,
+            self.profile2_initial_target_price_distance,
+            self.profile2_macd_price_floor,
+            self.processed_extrema_groups,
+        )
+        if min(positive) <= 0 or self.retained_profit_fraction > 1:
+            raise ValueError("exit distances, ages, and multipliers must be positive")
+
+
+@dataclass(frozen=True)
 class ExitFamilyContext:
     trade: Mapping[str, Any]
     compared: Mapping[str, Any]
@@ -48,6 +116,7 @@ class ExitFamilyContext:
     # False is the approved Python/OANDA behavior after the frozen parity study.
     # Research replays may set True to reproduce MQL5's stepwise int division.
     mql_integer_bar_division: bool = False
+    config: RuleBasedExitConfig = field(default_factory=RuleBasedExitConfig)
 
     def __post_init__(self) -> None:
         if self.risk_multiplier <= 0 or self.ibb_multiplier <= 0:
@@ -101,9 +170,10 @@ class UptrendExitFamily:
         trend = context.trend
         profit = position.profit_account_currency
         risk = context.risk_multiplier
+        cfg = context.config
         current = position.current_price
         reason = _uptrend_trigger(position, context)
-        if reason is None and not (profit >= 3 * risk or profit <= 0):
+        if reason is None and not (profit >= cfg.activation_profit_multiple * risk or profit <= 0):
             return None
 
         atr_now = _value(trend, "atr", -1)
@@ -113,18 +183,18 @@ class UptrendExitFamily:
         denominator = minus_now + plus_now
         atr_coefficient = (plus_now - minus_now) / denominator if denominator else 0.0
         momentum = (
-            10 < _value(trend, "adx_main", -2) < 60
-            and not (_value(trend, "rsi", -3) > 70 > _value(trend, "rsi", -2))
+            cfg.adx_up_momentum_min < _value(trend, "adx_main", -2) < cfg.adx_max
+            and not (_value(trend, "rsi", -3) > cfg.rsi_overbought > _value(trend, "rsi", -2))
             and not (
-                _value(trend, "rsi", -4) > 70
-                and _value(trend, "rsi", -3) < 70
+                _value(trend, "rsi", -4) > cfg.rsi_overbought
+                and _value(trend, "rsi", -3) < cfg.rsi_overbought
                 and _value(trend, "rsi", -2) < _value(trend, "rsi", -3)
             )
-            and profit < 15 * risk
+            and profit < cfg.runner_profit_multiple * risk
             and (
                 (
                     current < _value(trend, "ema_100", -1)
-                    and _value(trend, "adx_minus_di", -2) > 6
+                    and _value(trend, "adx_minus_di", -2) > cfg.up_minus_di_below_ema
                     and (
                         _trend(trend, "histogram_trend", 1) is TrendDirection.UPWARD
                         or _value(trend, "macd_signal", -1) > 0
@@ -134,20 +204,20 @@ class UptrendExitFamily:
                     current >= _value(trend, "ema_100", -1)
                     and _value(trend, "macd_signal", -1) > 0
                     and (
-                        _value(trend, "adx_minus_di", -2) >= 10
+                        _value(trend, "adx_minus_di", -2) >= cfg.di_standard
                         or (
-                            _value(trend, "adx_main", -2) > 50
+                            _value(trend, "adx_main", -2) > cfg.adx_strong
                             and _trend(trend, "macd_trend", 0) is TrendDirection.UPWARD
                         )
                         or (
-                            _value(trend, "adx_minus_di", -2) < 10
+                            _value(trend, "adx_minus_di", -2) < cfg.di_standard
                             and _value(trend, "adx_minus_di", -2)
-                            > 9 - _value(trend, "adx_main", -2) / 10
-                            and _value(trend, "rsi", -2) <= 75
+                            > cfg.up_minus_di_dynamic_base - _value(trend, "adx_main", -2) / cfg.di_standard
+                            and _value(trend, "rsi", -2) <= cfg.rsi_extreme
                             and (
                                 _trend(trend, "macd_trend", 1)
                                 is not TrendDirection.DOWNWARD
-                                or _value(trend, "macd", -2) > atr_previous * 0.5
+                                or _value(trend, "macd", -2) > atr_previous * cfg.macd_atr_strength
                             )
                         )
                     )
@@ -164,44 +234,47 @@ class UptrendExitFamily:
         )
         if momentum:
             if (
-                profit < 4 * risk and _value(trend, "adx_minus_di", -2) > 5
-            ) or position.h4_bars_open <= 3:
-                stop = position.entry_price - atr_now * 1.5
+                profit < cfg.standard_profit_multiple * risk and _value(trend, "adx_minus_di", -2) > cfg.di_low
+            ) or position.h4_bars_open <= cfg.early_h4_bars:
+                stop = position.entry_price - atr_now * cfg.stop_atr_multiple
                 label = "Momentum ATR S1"
             else:
                 stop = _value(trend, "sma_25", -2)
                 label = "Momentum ATR S2"
-            target = _value(trend, "ibb_middle", -2 if label.endswith("S1") else -1) + atr_previous * 6.0
+            target = _value(trend, "ibb_middle", -2 if label.endswith("S1") else -1) + atr_previous * cfg.momentum_target_atr_multiple
             return _decision(position, self.magic_prefix, stop, target, label)
 
         if (
-            position.h4_bars_open <= 8
-            and profit < 5 * risk
-            and _value(trend, "adx_minus_di", -2) > 9
+            position.h4_bars_open <= cfg.standard_h4_bars
+            and profit < cfg.intermediate_profit_multiple * risk
+            and _value(trend, "adx_minus_di", -2) > cfg.up_minus_di_dynamic_base
             and _trend(trend, "macd_trend", 1) is TrendDirection.UPWARD
         ) or (
-            position.h4_bars_open <= 18
+            position.h4_bars_open <= cfg.extended_h4_bars
             and current <= _value(trend, "lwa_240", -1)
-            and profit < 5 * risk
-            and _value(trend, "adx_minus_di", -2) > 3
+            and profit < cfg.intermediate_profit_multiple * risk
+            and _value(trend, "adx_minus_di", -2) > cfg.di_very_low
             and _trend(trend, "macd_trend", 1) is TrendDirection.UPWARD
         ):
             return _decision(
                 position,
                 self.magic_prefix,
-                position.entry_price - atr_now * 1.5,
-                _value(trend, "sma_25", -1) + 0.05,
+                position.entry_price - atr_now * cfg.stop_atr_multiple,
+                _value(trend, "sma_25", -1) + cfg.profile1_initial_target_price_distance,
                 "Initialize ATR S1",
             )
-        target = _value(trend, "ibb_upper", -1) + atr_now * 6.0 * max(atr_coefficient, 0.5)
-        if _value(trend, "adx_minus_di", -2) < 5.5 or _value(trend, "rsi", -2) > 75:
+        target = _value(trend, "ibb_upper", -1) + atr_now * cfg.momentum_target_atr_multiple * max(atr_coefficient, cfg.runner_di_coefficient_floor)
+        if _value(trend, "adx_minus_di", -2) < cfg.up_minus_di_exit or _value(trend, "rsi", -2) > cfg.rsi_extreme:
             stop = max(
                 min(float(_candle(trend, 1)["l"]), float(_candle(trend, 0)["l"])),
                 position.stop_loss,
             )
             return _decision(position, self.magic_prefix, stop, target, "Else ATR S1")
         processed = trend.get("processed_candles", [])
-        lows = [float(item["minLow"]) for item in processed[:2]]
+        lows = [
+            float(item["minLow"])
+            for item in processed[: cfg.processed_extrema_groups]
+        ]
         if not lows:
             lows = [min(float(_candle(trend, 1)["l"]), float(_candle(trend, 0)["l"]))]
         return _decision(
@@ -245,9 +318,10 @@ class DowntrendExitFamily:
         trend = context.trend
         profit = position.profit_account_currency
         risk = context.risk_multiplier
+        cfg = context.config
         current = position.current_price
         reason = _downtrend_trigger(position, context)
-        if reason is None and not (profit >= 3 * risk or profit <= 0):
+        if reason is None and not (profit >= cfg.activation_profit_multiple * risk or profit <= 0):
             return None, track
 
         atr_now = _value(trend, "atr", -1)
@@ -260,22 +334,22 @@ class DowntrendExitFamily:
         max_profit = track.maximum_profit_units
         max_loss = track.maximum_loss_units
         bars = position.h4_bars_open
-        bar_tenths = _bar_age_division(bars, 10, context.mql_integer_bar_division)
-        bar_hundredths = _bar_age_division(bars, 100, context.mql_integer_bar_division)
+        bar_tenths = _bar_age_division(bars, cfg.age_tenths_divisor, context.mql_integer_bar_division)
+        bar_hundredths = _bar_age_division(bars, cfg.age_hundredths_divisor, context.mql_integer_bar_division)
         momentum = (
             (
-                _value(trend, "adx_main", -2) >= 20
+                _value(trend, "adx_main", -2) >= cfg.adx_down_momentum_min
                 or _trend(trend, "adx_main_trend", 0) is TrendDirection.UPWARD
             )
-            and _value(trend, "adx_main", -2) < 60
-            and not (_value(trend, "rsi", -3) < 30 < _value(trend, "rsi", -2))
+            and _value(trend, "adx_main", -2) < cfg.adx_max
+            and not (_value(trend, "rsi", -3) < cfg.rsi_oversold < _value(trend, "rsi", -2))
             and not (
-                _value(trend, "rsi", -4) < 30
-                and _value(trend, "rsi", -3) > 30
-                and _value(trend, "rsi", -2) > 30
+                _value(trend, "rsi", -4) < cfg.rsi_oversold
+                and _value(trend, "rsi", -3) > cfg.rsi_oversold
+                and _value(trend, "rsi", -2) > cfg.rsi_oversold
             )
-            and not (max_profit >= 15 and profit < max_profit * risk * 0.8 and bars > 8)
-            and max_profit < 20 * (1 + bar_hundredths)
+            and not (max_profit >= cfg.runner_profit_multiple and profit < max_profit * risk * cfg.retained_profit_fraction and bars > cfg.standard_h4_bars)
+            and max_profit < cfg.maximum_profit_multiple * (1 + bar_hundredths)
             and (
                 (
                     current >= _value(trend, "ema_200", -1)
@@ -283,29 +357,29 @@ class DowntrendExitFamily:
                     and (
                         current < _value(trend, "sma_25", -1)
                         or _value(trend, "macd_signal", -2) < 0
-                        or position.entry_price - current > atr_previous * 1.5
+                        or position.entry_price - current > atr_previous * cfg.stop_atr_multiple
                     )
                 )
                 or (
                     current < _value(trend, "ema_200", -1)
                     and (
-                        _value(trend, "adx_plus_di", -2) >= 10
+                        _value(trend, "adx_plus_di", -2) >= cfg.di_standard
                         or (
-                            _value(trend, "adx_plus_di", -2) < 10
+                            _value(trend, "adx_plus_di", -2) < cfg.di_standard
                             and not (
                                 float(_candle(trend, 1)["c"])
                                 < _value(trend, "ibb_lower", -2)
-                                and profit >= 5 * risk
+                                and profit >= cfg.intermediate_profit_multiple * risk
                                 and current > _value(trend, "ibb_lower", -3)
                             )
-                            and _value(trend, "rsi", -2) > 25
+                            and _value(trend, "rsi", -2) > cfg.rsi_deep_oversold
                             and _value(trend, "adx_plus_di", -2)
-                            > 10 - _mql_round(_value(trend, "adx_main", -2)) / 10 + bar_tenths
-                            and _value(trend, "sma_25", -2) - current < atr_previous * 6
+                            > cfg.di_standard - _mql_round(_value(trend, "adx_main", -2)) / cfg.di_standard + bar_tenths
+                            and _value(trend, "sma_25", -2) - current < atr_previous * cfg.momentum_target_atr_multiple
                             and (
                                 _trend(trend, "macd_trend", 1)
                                 is not TrendDirection.UPWARD
-                                or -_value(trend, "macd", -2) > atr_previous * 0.5
+                                or -_value(trend, "macd", -2) > atr_previous * cfg.macd_atr_strength
                                 or _trend(trend, "adx_plus_di_trend", 1)
                                 is TrendDirection.DOWNWARD
                             )
@@ -322,29 +396,32 @@ class DowntrendExitFamily:
         )
         if momentum:
             if (
-                profit < 4 * risk and _value(trend, "adx_plus_di", -2) > 5
-            ) or bars <= 8:
-                stop = position.entry_price + atr_now * 1.5
-                target = _value(trend, "sma_25", -2) - atr_previous * 6.0
+                profit < cfg.standard_profit_multiple * risk and _value(trend, "adx_plus_di", -2) > cfg.di_low
+            ) or bars <= cfg.standard_h4_bars:
+                stop = position.entry_price + atr_now * cfg.stop_atr_multiple
+                target = _value(trend, "sma_25", -2) - atr_previous * cfg.momentum_target_atr_multiple
                 label = "Mmt1"
             else:
-                stop = max(_value(trend, "sma_25", -2), _value(trend, "ema_50", -2)) + atr_now
-                target = _value(trend, "ibb_middle", -1) - atr_previous * 6.0
+                stop = (
+                    max(_value(trend, "sma_25", -2), _value(trend, "ema_50", -2))
+                    + atr_now * cfg.secondary_stop_atr_multiple
+                )
+                target = _value(trend, "ibb_middle", -1) - atr_previous * cfg.momentum_target_atr_multiple
                 label = "Mmt2"
             return _decision(position, self.magic_prefix, stop, target, label), track
 
-        if profit < 10 * risk and (
-            (bars <= 8 and _value(trend, "rsi", -1) > 35)
+        if profit < cfg.high_profit_multiple * risk and (
+            (bars <= cfg.standard_h4_bars and _value(trend, "rsi", -1) > cfg.rsi_weak)
             or (
                 max_profit + max_loss > 0
                 and (
                     (
                         current > _value(trend, "ema_100", -1)
-                        and _value(trend, "macd", -1) >= 0.0001
+                        and _value(trend, "macd", -1) >= cfg.profile2_macd_price_floor
                     )
                     or (
                         current <= _value(trend, "ema_100", -1)
-                        and _value(trend, "adx_plus_di", -2) > 10
+                        and _value(trend, "adx_plus_di", -2) > cfg.di_standard
                     )
                 )
             )
@@ -352,43 +429,46 @@ class DowntrendExitFamily:
             decision = _decision(
                 position,
                 self.magic_prefix,
-                position.entry_price + atr_now * 1.5,
-                _value(trend, "sma_25", -1) - 0.02,
+                position.entry_price + atr_now * cfg.stop_atr_multiple,
+                _value(trend, "sma_25", -1) - cfg.profile2_initial_target_price_distance,
                 "Init",
             )
             return decision, track
 
         exit_mode = (
             (
-                _value(trend, "rsi", -2) < 25
+                _value(trend, "rsi", -2) < cfg.rsi_deep_oversold
                 and _value(trend, "macd_histogram", -1)
                 > _value(trend, "macd_histogram", -2)
             )
             or (
-                _value(trend, "adx_plus_di", -2) < 3
+                _value(trend, "adx_plus_di", -2) < cfg.di_very_low
                 and _value(trend, "macd_histogram", -1)
                 > _value(trend, "macd_histogram", -2)
             )
-            or _value(trend, "adx_main", -2) > 60
+            or _value(trend, "adx_main", -2) > cfg.adx_max
             or (
-                profit >= 15 * risk * (1 + bar_hundredths)
+                profit >= cfg.runner_profit_multiple * risk * (1 + bar_hundredths)
                 and _trend(trend, "signal_trend", 1) is TrendDirection.UPWARD
             )
-            or (max_profit >= 15 and profit < max_profit * risk * 0.8 and bars > 8)
+            or (max_profit >= cfg.runner_profit_multiple and profit < max_profit * risk * cfg.retained_profit_fraction and bars > cfg.standard_h4_bars)
         )
         if exit_mode:
             stop = min(
                 max(float(_candle(trend, 1)["c"]), float(_candle(trend, 0)["o"])),
                 position.stop_loss,
             )
-            target = _value(trend, "ibb_lower", -1) - atr_now * 3.0 * atr_coefficient
+            target = _value(trend, "ibb_lower", -1) - atr_now * cfg.runner_target_atr_multiple * atr_coefficient
             return _decision(position, self.magic_prefix, stop, target, "Exit"), track
         processed = trend.get("processed_candles", [])
-        highs = [float(item["maxHigh"]) for item in processed[:2]]
+        highs = [
+            float(item["maxHigh"])
+            for item in processed[: cfg.processed_extrema_groups]
+        ]
         if not highs:
             highs = [max(float(_candle(trend, 1)["h"]), float(_candle(trend, 0)["h"]))]
         stop = min(max(highs), position.stop_loss)
-        target = _value(trend, "ibb_lower", -1) - atr_now * 3.0
+        target = _value(trend, "ibb_lower", -1) - atr_now * cfg.runner_target_atr_multiple
         return _decision(position, self.magic_prefix, stop, target, reason or "Unct"), track
 
 
@@ -397,33 +477,34 @@ def _uptrend_trigger(position: ManagedPosition, context: ExitFamilyContext) -> s
     c = context.compared
     p = position.profit_account_currency
     r = context.risk_multiplier
+    cfg = context.config
     price = position.current_price
     side = position.side
-    threshold = max(abs(_value(t, "tbw_ratioAdj", -1)) / 3 * r, 4 * r)
+    threshold = max(abs(_value(t, "tbw_ratioAdj", -1)) / cfg.activation_profit_multiple * r, cfg.standard_profit_multiple * r)
     reason = None
-    if side is OrderSide.SELL and p > 4 * r and _trend(t, "sma_25_trend", 1) is not TrendDirection.DOWNWARD and price > float(_candle(t, 1)["h"]):
+    if side is OrderSide.SELL and p > cfg.standard_profit_multiple * r and _trend(t, "sma_25_trend", 1) is not TrendDirection.DOWNWARD and price > float(_candle(t, 1)["h"]):
         reason = "Trend MA25 not downtrend"
-    if side is OrderSide.SELL and p > 4 * r and price > float(_candle(t, 1)["h"]) and _value(t, "rsi", -2) > _value(t, "rsi", -3) and _value(t, "rsi", -3) < 30:
+    if side is OrderSide.SELL and p > cfg.standard_profit_multiple * r and price > float(_candle(t, 1)["h"]) and _value(t, "rsi", -2) > _value(t, "rsi", -3) and _value(t, "rsi", -3) < cfg.rsi_oversold:
         reason = "Trend RSI oversell"
-    if side is OrderSide.SELL and p >= 10 * r and price < _value(t, "lwa_240", -1) and _value(t, "rsi", -2) < 35 and price > float(_candle(t, 1)["h"]) and _trend(t, "tbw_ratioAdj_trend", 1) is not TrendDirection.DOWNWARD:
+    if side is OrderSide.SELL and p >= cfg.high_profit_multiple * r and price < _value(t, "lwa_240", -1) and _value(t, "rsi", -2) < cfg.rsi_weak and price > float(_candle(t, 1)["h"]) and _trend(t, "tbw_ratioAdj_trend", 1) is not TrendDirection.DOWNWARD:
         reason = "Trend TBW oversell"
-    if side is OrderSide.SELL and p >= 10 * r and _trend(t, "ma_5_trend", 0) is TrendDirection.DOWNWARD and _trend(t, "macd_trend", 0) is TrendDirection.UPWARD and _trend(t, "signal_trend", 0) is TrendDirection.UPWARD and _value(t, "macd", -1) > _value(t, "macd_signal", -1) and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.DOWNWARD:
+    if side is OrderSide.SELL and p >= cfg.high_profit_multiple * r and _trend(t, "ma_5_trend", 0) is TrendDirection.DOWNWARD and _trend(t, "macd_trend", 0) is TrendDirection.UPWARD and _trend(t, "signal_trend", 0) is TrendDirection.UPWARD and _value(t, "macd", -1) > _value(t, "macd_signal", -1) and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.DOWNWARD:
         reason = "Trend MACD divergence oversell"
-    if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _value(c, "rsi", -1) > 70:
+    if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _value(c, "rsi", -1) > cfg.rsi_overbought:
         reason = "CTF overbuy"
     if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _trend(c, "sma_25_trend", 1) is not TrendDirection.UPWARD and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD:
         reason = "CTF MA25 not uptrend"
-    if side is OrderSide.BUY and p > 4 * r and (_trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD or _value(t, "rsi", -1) > 70) and _trend(t, "ma_5_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
+    if side is OrderSide.BUY and p > cfg.standard_profit_multiple * r and (_trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD or _value(t, "rsi", -1) > cfg.rsi_overbought) and _trend(t, "ma_5_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
         reason = "Trend MA5 not uptrend"
-    if side is OrderSide.BUY and p > 4 * r and _trend(t, "sma_25_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
+    if side is OrderSide.BUY and p > cfg.standard_profit_multiple * r and _trend(t, "sma_25_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
         reason = "Trend MA25 not uptrend"
-    if side is OrderSide.BUY and position.entry_price > _value(t, "ema_100", -1) and p > 4 * r and (float(_candle(t, 1)["h"]) - _value(t, "ibb_upper", -2)) / _value(t, "atr", -2) > 1 and price < float(_candle(t, 1)["l"]):
+    if side is OrderSide.BUY and position.entry_price > _value(t, "ema_100", -1) and p > cfg.standard_profit_multiple * r and (float(_candle(t, 1)["h"]) - _value(t, "ibb_upper", -2)) / _value(t, "atr", -2) > cfg.ibb_extension_atr and price < float(_candle(t, 1)["l"]):
         reason = "Trend IBB overbuy"
-    if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _value(t, "rsi", -2) < _value(t, "rsi", -3) and _value(t, "rsi", -3) > 75:
+    if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _value(t, "rsi", -2) < _value(t, "rsi", -3) and _value(t, "rsi", -3) > cfg.rsi_extreme:
         reason = "Trend RSI overbuy"
-    if side is OrderSide.BUY and p >= 10 * r and price > _value(t, "lwa_240", -1) and _value(t, "rsi", -2) > 65 and price < float(_candle(t, 1)["l"]) and _trend(t, "tbw_ratioAdj_trend", 1) is not TrendDirection.UPWARD:
+    if side is OrderSide.BUY and p >= cfg.high_profit_multiple * r and price > _value(t, "lwa_240", -1) and _value(t, "rsi", -2) > cfg.rsi_high and price < float(_candle(t, 1)["l"]) and _trend(t, "tbw_ratioAdj_trend", 1) is not TrendDirection.UPWARD:
         reason = "Trend TBW overbuy"
-    if side is OrderSide.BUY and p >= 2 * r and _trend(t, "ma_5_trend", 0) is TrendDirection.UPWARD and _trend(t, "macd_trend", 0) is TrendDirection.DOWNWARD and _trend(t, "signal_trend", 0) is TrendDirection.DOWNWARD and _value(t, "macd", -1) < _value(t, "macd_signal", -1) and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD:
+    if side is OrderSide.BUY and p >= cfg.divergence_profit_multiple * r and _trend(t, "ma_5_trend", 0) is TrendDirection.UPWARD and _trend(t, "macd_trend", 0) is TrendDirection.DOWNWARD and _trend(t, "signal_trend", 0) is TrendDirection.DOWNWARD and _value(t, "macd", -1) < _value(t, "macd_signal", -1) and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD:
         reason = "Trend MACD divergence overbuy"
     return reason
 
@@ -433,36 +514,37 @@ def _downtrend_trigger(position: ManagedPosition, context: ExitFamilyContext) ->
     c = context.compared
     p = position.profit_account_currency
     r = context.risk_multiplier
+    cfg = context.config
     price = position.current_price
     side = position.side
-    threshold = max(abs(_value(t, "tbw_ratioAdj", -1)) / 3 * r, 4 * r)
+    threshold = max(abs(_value(t, "tbw_ratioAdj", -1)) / cfg.activation_profit_multiple * r, cfg.standard_profit_multiple * r)
     reason = None
-    if side is OrderSide.SELL and _value(t, "sma_25", -1) > _value(t, "ema_200", -1) and p > 4 * r and price > float(_candle(t, 1)["h"]) and _value(c, "rsi", -1) < 30:
+    if side is OrderSide.SELL and _value(t, "sma_25", -1) > _value(t, "ema_200", -1) and p > cfg.standard_profit_multiple * r and price > float(_candle(t, 1)["h"]) and _value(c, "rsi", -1) < cfg.rsi_oversold:
         reason = "CTF oversell"
     if side is OrderSide.SELL and _value(t, "sma_25", -1) > _value(t, "ema_200", -1) and p > threshold and price > float(_candle(t, 1)["h"]) and _trend(c, "sma_25_trend", 0) is not TrendDirection.DOWNWARD and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.DOWNWARD:
         reason = "CTF MA25 not downtrend"
-    if side is OrderSide.SELL and p > 4 * r and _trend(t, "sma_25_trend", 0) is not TrendDirection.DOWNWARD and (price > float(_candle(c, 1)["h"]) or _value(t, "macd", -2) > _value(t, "macd_signal", -2)):
+    if side is OrderSide.SELL and p > cfg.standard_profit_multiple * r and _trend(t, "sma_25_trend", 0) is not TrendDirection.DOWNWARD and (price > float(_candle(c, 1)["h"]) or _value(t, "macd", -2) > _value(t, "macd_signal", -2)):
         reason = "Trend MA25 not downtrend"
-    if side is OrderSide.SELL and p > 4 * r and price > float(_candle(t, 1)["h"]) and _value(t, "rsi", -2) > _value(t, "rsi", -3) and _value(t, "rsi", -3) < 30 and (_trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.DOWNWARD or _value(t, "macd", -1) > _value(t, "macd_signal", -1)):
+    if side is OrderSide.SELL and p > cfg.standard_profit_multiple * r and price > float(_candle(t, 1)["h"]) and _value(t, "rsi", -2) > _value(t, "rsi", -3) and _value(t, "rsi", -3) < cfg.rsi_oversold and (_trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.DOWNWARD or _value(t, "macd", -1) > _value(t, "macd_signal", -1)):
         reason = "Trend RSI oversell"
-    if side is OrderSide.BUY and _value(t, "sma_25", -1) < _value(t, "ema_200", -1) and p > 4 * r and price < float(_candle(t, 1)["l"]) and _value(c, "rsi", -1) > 70:
+    if side is OrderSide.BUY and _value(t, "sma_25", -1) < _value(t, "ema_200", -1) and p > cfg.standard_profit_multiple * r and price < float(_candle(t, 1)["l"]) and _value(c, "rsi", -1) > cfg.rsi_overbought:
         reason = "CTF overbuy"
-    if side is OrderSide.BUY and _value(t, "sma_25", -1) < _value(t, "ema_200", -1) and p > 4 * r and price < float(_candle(t, 1)["l"]) and _trend(c, "sma_25_trend", 0) is not TrendDirection.UPWARD:
+    if side is OrderSide.BUY and _value(t, "sma_25", -1) < _value(t, "ema_200", -1) and p > cfg.standard_profit_multiple * r and price < float(_candle(t, 1)["l"]) and _trend(c, "sma_25_trend", 0) is not TrendDirection.UPWARD:
         reason = "CTF MA25 not uptrend"
-    if side is OrderSide.BUY and p > 4 * r and (_trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD or _value(t, "rsi", -1) > 70) and _trend(t, "ma_5_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
+    if side is OrderSide.BUY and p > cfg.standard_profit_multiple * r and (_trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD or _value(t, "rsi", -1) > cfg.rsi_overbought) and _trend(t, "ma_5_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
         reason = "Trend MA5 not uptrend"
-    if side is OrderSide.BUY and p > 4 * r and _trend(t, "sma_25_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
+    if side is OrderSide.BUY and p > cfg.standard_profit_multiple * r and _trend(t, "sma_25_trend", 1) is not TrendDirection.UPWARD and price < float(_candle(t, 1)["l"]):
         reason = "Trend MA25 not uptrend"
-    if side is OrderSide.BUY and position.entry_price > _value(t, "ema_100", -1) and p > 4 * r and (float(_candle(t, 1)["h"]) - _value(t, "ibb_upper", -2)) / _value(t, "atr", -2) > 1 and price < float(_candle(t, 1)["l"]):
+    if side is OrderSide.BUY and position.entry_price > _value(t, "ema_100", -1) and p > cfg.standard_profit_multiple * r and (float(_candle(t, 1)["h"]) - _value(t, "ibb_upper", -2)) / _value(t, "atr", -2) > cfg.ibb_extension_atr and price < float(_candle(t, 1)["l"]):
         reason = "Trend IBB overbuy"
     tbw_avg = _value(context.trade, "tbw_ratioAvg", -1)
-    if side is OrderSide.BUY and (tbw_avg > 5 or (tbw_avg <= 5 and _trend(context.trade, "tbw_ratioAvg_trend", 0) is TrendDirection.DOWNWARD)) and position.entry_price > _value(t, "ema_100", -1) and p < 10 * r and p / r * (price - _value(t, "ibb_upper", -1)) / _value(t, "atr", -1) > 3.5:
+    if side is OrderSide.BUY and (tbw_avg > cfg.tbw_average_split or (tbw_avg <= cfg.tbw_average_split and _trend(context.trade, "tbw_ratioAvg_trend", 0) is TrendDirection.DOWNWARD)) and position.entry_price > _value(t, "ema_100", -1) and p < cfg.high_profit_multiple * r and p / r * (price - _value(t, "ibb_upper", -1)) / _value(t, "atr", -1) > cfg.ibb_extreme_score:
         reason = "Trend IBB extreme overbuy"
-    if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _value(t, "rsi", -2) < _value(t, "rsi", -3) and _value(t, "rsi", -3) > 75:
+    if side is OrderSide.BUY and p > threshold and price < float(_candle(t, 1)["l"]) and _value(t, "rsi", -2) < _value(t, "rsi", -3) and _value(t, "rsi", -3) > cfg.rsi_extreme:
         reason = "Trend RSI overbuy"
-    if side is OrderSide.BUY and p >= 10 * r and price > _value(t, "lwa_240", -1) and _value(t, "rsi", -2) > 65 and price < float(_candle(t, 1)["l"]) and _trend(t, "tbw_ratioAdj_trend", 1) is not TrendDirection.UPWARD:
+    if side is OrderSide.BUY and p >= cfg.high_profit_multiple * r and price > _value(t, "lwa_240", -1) and _value(t, "rsi", -2) > cfg.rsi_high and price < float(_candle(t, 1)["l"]) and _trend(t, "tbw_ratioAdj_trend", 1) is not TrendDirection.UPWARD:
         reason = "Trend TBW overbuy"
-    if side is OrderSide.BUY and p >= 4 * r and _trend(t, "ma_5_trend", 0) is TrendDirection.UPWARD and _trend(t, "macd_trend", 0) is TrendDirection.DOWNWARD and _trend(t, "signal_trend", 0) is TrendDirection.DOWNWARD and _value(t, "macd", -1) < _value(t, "macd_signal", -1) and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD:
+    if side is OrderSide.BUY and p >= cfg.standard_profit_multiple * r and _trend(t, "ma_5_trend", 0) is TrendDirection.UPWARD and _trend(t, "macd_trend", 0) is TrendDirection.DOWNWARD and _trend(t, "signal_trend", 0) is TrendDirection.DOWNWARD and _value(t, "macd", -1) < _value(t, "macd_signal", -1) and _trend(t, "tbw_ratioAdj_trend", 0) is not TrendDirection.UPWARD:
         reason = "Trend MACD divergence overbuy"
     return reason
 

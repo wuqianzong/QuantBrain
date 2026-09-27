@@ -12,12 +12,16 @@ import json
 import os
 import threading
 from copy import deepcopy
+from dataclasses import fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
+from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
-CONTROL_SCHEMA_VERSION = 2
+
+CONTROL_SCHEMA_VERSION = 3
 STRATEGY_IDS = ("profile_1", "profile_2", "profile_5_h3_shadow")
 
 
@@ -33,6 +37,7 @@ def default_control_state() -> dict[str, Any]:
         "created_at": now,
         "updated_at": now,
         "practice_execution_enabled": False,
+        "pair_profiles": {},
         "strategies": {
             "profile_1": {
                 "enabled": False,
@@ -144,6 +149,105 @@ class StrategyControlStore:
             )
             return deepcopy(state)
 
+    def configure_rule_pairs(
+        self, pairs: Mapping[str, Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        """Merge configured pair defaults without overwriting saved controls."""
+
+        with self._lock:
+            state = self.load()
+            before = deepcopy(state["pair_profiles"])
+            merged: dict[str, Any] = {}
+            for instrument, defaults in pairs.items():
+                saved = before.get(instrument, {})
+                merged[instrument] = {
+                    profile_id: deepcopy(saved.get(profile_id, profile_defaults))
+                    for profile_id, profile_defaults in defaults.items()
+                }
+            state["pair_profiles"] = merged
+            self._validate_pair_profiles(merged)
+            if merged != before:
+                state["revision"] = int(state["revision"]) + 1
+                state["updated_at"] = _now()
+                self._write(state)
+                self._append_audit(
+                    {
+                        "schema_version": 1,
+                        "revision": state["revision"],
+                        "changed_at": state["updated_at"],
+                        "actor": "pair-registry-sync",
+                        "control": "pair_profiles",
+                        "before": before,
+                        "after": merged,
+                    }
+                )
+            return deepcopy(state)
+
+    def update_pair_profile(
+        self,
+        instrument: str,
+        profile: int,
+        update: Mapping[str, Any],
+        *,
+        actor: str = "local-console",
+    ) -> dict[str, Any]:
+        profile_id = f"profile_{profile}"
+        unknown = set(update) - {"enabled", "parameters"}
+        if unknown:
+            raise ValueError(f"unsupported fields: {', '.join(sorted(unknown))}")
+        with self._lock:
+            state = self.load()
+            pairs = state["pair_profiles"]
+            if instrument not in pairs or profile_id not in pairs[instrument]:
+                raise ValueError(f"unknown pair profile: {instrument} P{profile}")
+            before = deepcopy(pairs[instrument][profile_id])
+            candidate = deepcopy(before)
+            if "enabled" in update:
+                if not isinstance(update["enabled"], bool):
+                    raise ValueError("enabled must be true or false")
+                candidate["enabled"] = update["enabled"]
+            if "parameters" in update:
+                supplied = update["parameters"]
+                if not isinstance(supplied, Mapping):
+                    raise ValueError("parameters must be an object")
+                unknown_parameters = set(supplied) - {
+                    "units", "risk_multiplier", "entries", "exits"
+                }
+                if unknown_parameters:
+                    raise ValueError(
+                        "unsupported pair parameters: "
+                        + ", ".join(sorted(unknown_parameters))
+                    )
+                for name in ("units", "risk_multiplier"):
+                    if name in supplied:
+                        candidate["parameters"][name] = supplied[name]
+                for group in ("entries", "exits"):
+                    if group in supplied:
+                        values = supplied[group]
+                        if not isinstance(values, Mapping):
+                            raise ValueError(f"{group} must be an object")
+                        candidate["parameters"][group].update(values)
+            self._validate_pair_profile(candidate)
+            if candidate == before:
+                return deepcopy(state)
+            state["pair_profiles"][instrument][profile_id] = candidate
+            state["revision"] = int(state["revision"]) + 1
+            state["updated_at"] = _now()
+            self._write(state)
+            self._append_audit(
+                {
+                    "schema_version": 1,
+                    "revision": state["revision"],
+                    "changed_at": state["updated_at"],
+                    "actor": actor,
+                    "instrument": instrument,
+                    "profile": profile,
+                    "before": before,
+                    "after": candidate,
+                }
+            )
+            return deepcopy(state)
+
     def _write(self, state: Mapping[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
@@ -172,6 +276,7 @@ class StrategyControlStore:
             raise ValueError("control revision must be a non-negative integer")
         if not isinstance(state.get("practice_execution_enabled"), bool):
             raise ValueError("practice_execution_enabled must be true or false")
+        cls._validate_pair_profiles(state.get("pair_profiles"))
         strategies = state.get("strategies")
         if not isinstance(strategies, Mapping) or set(strategies) != set(STRATEGY_IDS):
             raise ValueError("control file has an invalid strategy set")
@@ -181,10 +286,12 @@ class StrategyControlStore:
     def _migrate(self, state: Any) -> dict[str, Any]:
         if not isinstance(state, dict):
             raise ValueError("strategy control state must be an object")
-        if state.get("schema_version") == 1:
+        if state.get("schema_version") in {1, 2}:
             migrated = deepcopy(state)
+            previous_version = int(migrated["schema_version"])
             migrated["schema_version"] = CONTROL_SCHEMA_VERSION
-            migrated["practice_execution_enabled"] = False
+            migrated.setdefault("practice_execution_enabled", False)
+            migrated.setdefault("pair_profiles", {})
             migrated["updated_at"] = _now()
             self._write(migrated)
             self._append_audit(
@@ -194,12 +301,52 @@ class StrategyControlStore:
                     "changed_at": migrated["updated_at"],
                     "actor": "automatic-migration",
                     "control": "schema_version",
-                    "before": 1,
+                    "before": previous_version,
                     "after": CONTROL_SCHEMA_VERSION,
                 }
             )
             return migrated
         return state
+
+    @classmethod
+    def _validate_pair_profiles(cls, value: Any) -> None:
+        if not isinstance(value, Mapping):
+            raise ValueError("pair_profiles must be an object")
+        for instrument, profiles in value.items():
+            if not isinstance(instrument, str) or "_" not in instrument:
+                raise ValueError("invalid pair instrument")
+            if not isinstance(profiles, Mapping) or set(profiles) != {
+                "profile_1", "profile_2"
+            }:
+                raise ValueError(f"invalid profile set for {instrument}")
+            for profile in profiles.values():
+                cls._validate_pair_profile(profile)
+
+    @classmethod
+    def _validate_pair_profile(cls, value: Any) -> None:
+        if not isinstance(value, Mapping) or set(value) != {"enabled", "parameters"}:
+            raise ValueError("invalid pair-profile configuration")
+        if not isinstance(value["enabled"], bool):
+            raise ValueError("enabled must be true or false")
+        parameters = value["parameters"]
+        if not isinstance(parameters, Mapping) or set(parameters) != {
+            "units", "risk_multiplier", "entries", "exits"
+        }:
+            raise ValueError("invalid pair-profile parameters")
+        cls._number(parameters["units"], "units", 1.0, 1_000_000.0)
+        cls._number(parameters["risk_multiplier"], "risk_multiplier", 0.1, 3.0)
+        entries = parameters["entries"]
+        exits = parameters["exits"]
+        if not isinstance(entries, Mapping) or set(entries) != {
+            item.name for item in fields(RuleBasedTrendConfig)
+        }:
+            raise ValueError("invalid pair-profile entry parameters")
+        if not isinstance(exits, Mapping) or set(exits) != {
+            item.name for item in fields(RuleBasedExitConfig)
+        }:
+            raise ValueError("invalid pair-profile exit parameters")
+        RuleBasedTrendConfig(**entries)
+        RuleBasedExitConfig(**exits)
 
     @staticmethod
     def _number(value: Any, name: str, minimum: float, maximum: float) -> float:

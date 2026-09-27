@@ -1,0 +1,272 @@
+{
+  "pairs": [
+    {
+      "candle_count": 1500,
+      "candle_price": "B",
+      "compared_macd_lookback": 3,
+      "enabled_profiles": [
+        1,
+        2
+      ],
+      "entries": {
+        "limit_expiration_minutes": 4800,
+        "market_expiration_minutes": 960,
+        "profile1_above_regime_minus_di_min": 10.0,
+        "profile1_below_regime_distance_atr_max": 1.5,
+        "profile1_below_regime_rsi_max": 50.0,
+        "profile1_minimum_stop_distance": 0.003,
+        "profile1_rsi_max": 68.0,
+        "profile1_rsi_min": 30.0,
+        "profile1_target_price_distance": 0.05,
+        "profile2_compared_rsi_min": 30.0,
+        "profile2_down_regime_di_spread_max": 13.0,
+        "profile2_ema_zone_atr": 1.0,
+        "profile2_far_limit_atr": 1.5,
+        "profile2_limit_adx_max": 22.0,
+        "profile2_momentum_rsi_min": 40.0,
+        "profile2_near_limit_atr": 0.5,
+        "profile2_pullback_rsi_min": 40.0,
+        "profile2_scope_rsi_min": 30.0,
+        "profile2_signal_atr_ratio": 0.1,
+        "profile2_target_price_distance": 0.02,
+        "profile2_trend_rsi_max": 75.0,
+        "profile2_trend_rsi_min": 32.0,
+        "profile2_up_regime_plus_di_min": 10.0,
+        "profile2_weak_pullback_rsi_min": 50.0,
+        "scope_ma_periods": [
+          25,
+          50,
+          200,
+          240
+        ],
+        "scope_shift": 2,
+        "stop_atr_multiple": 1.5
+      },
+      "exits": {
+        "activation_profit_multiple": 3.0,
+        "adx_down_momentum_min": 20.0,
+        "adx_max": 60.0,
+        "adx_strong": 50.0,
+        "adx_up_momentum_min": 10.0,
+        "age_hundredths_divisor": 100,
+        "age_tenths_divisor": 10,
+        "di_low": 5.0,
+        "di_standard": 10.0,
+        "di_very_low": 3.0,
+        "divergence_profit_multiple": 2.0,
+        "early_h4_bars": 3,
+        "extended_h4_bars": 18,
+        "high_profit_multiple": 10.0,
+        "ibb_extension_atr": 1.0,
+        "ibb_extreme_score": 3.5,
+        "intermediate_profit_multiple": 5.0,
+        "macd_atr_strength": 0.5,
+        "maximum_profit_multiple": 20.0,
+        "momentum_target_atr_multiple": 6.0,
+        "processed_extrema_groups": 2,
+        "profile1_initial_target_price_distance": 0.05,
+        "profile2_initial_target_price_distance": 0.02,
+        "profile2_macd_price_floor": 0.0001,
+        "retained_profit_fraction": 0.8,
+        "rsi_deep_oversold": 25.0,
+        "rsi_extreme": 75.0,
+        "rsi_high": 65.0,
+        "rsi_overbought": 70.0,
+        "rsi_oversold": 30.0,
+        "rsi_weak": 35.0,
+        "runner_di_coefficient_floor": 0.5,
+        "runner_profit_multiple": 15.0,
+        "runner_target_atr_multiple": 3.0,
+        "secondary_stop_atr_multiple": 1.0,
+        "standard_h4_bars": 8,
+        "standard_profit_multiple": 4.0,
+        "stop_atr_multiple": 1.5,
+        "tbw_average_split": 5.0,
+        "up_minus_di_below_ema": 6.0,
+        "up_minus_di_dynamic_base": 9.0,
+        "up_minus_di_exit": 5.5
+      },
+      "instrument": "EUR_USD",
+      "macd_shift": 1,
+      "profile_1_risk_multiplier": 1.0,
+      "profile_1_units": 1000.0,
+      "profile_2_risk_multiplier": 1.0,
+      "profile_2_units": 1000.0,
+      "snapshots": {
+        "adx_period": 14,
+        "atr_period": 14,
+        "bollinger_deviations": 2.0,
+        "bollinger_period": 20,
+        "ema_200_period": 200,
+        "historical_reference_shift": 100,
+        "legacy_ema_100_period": 100,
+        "legacy_ema_50_period": 50,
+        "legacy_lwa_240_period": 240,
+        "ma_5_period": 5,
+        "macd_fast_period": 10,
+        "macd_signal_period": 7,
+        "macd_slow_period": 21,
+        "output_bars": 50,
+        "rsi_period": 14,
+        "sma_25_period": 25,
+        "trend_windows": [
+          [
+            47,
+            49
+          ],
+          [
+            46,
+            48
+          ],
+          [
+            35,
+            48
+          ],
+          [
+            10,
+            49
+          ],
+          [
+            0,
+            48
+          ]
+        ]
+      },
+      "trade_macd_lookback": 3
+    },
+    {
+      "candle_count": 1500,
+      "candle_price": "B",
+      "compared_macd_lookback": 3,
+      "enabled_profiles": [
+        1
+      ],
+      "entries": {
+        "limit_expiration_minutes": 4800,
+        "market_expiration_minutes": 960,
+        "profile1_above_regime_minus_di_min": 10.0,
+        "profile1_below_regime_distance_atr_max": 1.5,
+        "profile1_below_regime_rsi_max": 50.0,
+        "profile1_minimum_stop_distance": 0.4280710659898481,
+        "profile1_rsi_max": 68.0,
+        "profile1_rsi_min": 30.0,
+        "profile1_target_price_distance": 7.134517766497469,
+        "profile2_compared_rsi_min": 30.0,
+        "profile2_down_regime_di_spread_max": 13.0,
+        "profile2_ema_zone_atr": 1.0,
+        "profile2_far_limit_atr": 1.5,
+        "profile2_limit_adx_max": 22.0,
+        "profile2_momentum_rsi_min": 40.0,
+        "profile2_near_limit_atr": 0.5,
+        "profile2_pullback_rsi_min": 40.0,
+        "profile2_scope_rsi_min": 30.0,
+        "profile2_signal_atr_ratio": 0.1,
+        "profile2_target_price_distance": 2.8538071065989876,
+        "profile2_trend_rsi_max": 75.0,
+        "profile2_trend_rsi_min": 32.0,
+        "profile2_up_regime_plus_di_min": 10.0,
+        "profile2_weak_pullback_rsi_min": 50.0,
+        "scope_ma_periods": [
+          25,
+          50,
+          200,
+          240
+        ],
+        "scope_shift": 2,
+        "stop_atr_multiple": 1.5
+      },
+      "exits": {
+        "activation_profit_multiple": 3.0,
+        "adx_down_momentum_min": 20.0,
+        "adx_max": 60.0,
+        "adx_strong": 50.0,
+        "adx_up_momentum_min": 10.0,
+        "age_hundredths_divisor": 100,
+        "age_tenths_divisor": 10,
+        "di_low": 5.0,
+        "di_standard": 10.0,
+        "di_very_low": 3.0,
+        "divergence_profit_multiple": 2.0,
+        "early_h4_bars": 3,
+        "extended_h4_bars": 18,
+        "high_profit_multiple": 10.0,
+        "ibb_extension_atr": 1.0,
+        "ibb_extreme_score": 3.5,
+        "intermediate_profit_multiple": 5.0,
+        "macd_atr_strength": 0.5,
+        "maximum_profit_multiple": 20.0,
+        "momentum_target_atr_multiple": 6.0,
+        "processed_extrema_groups": 2,
+        "profile1_initial_target_price_distance": 7.134517766497469,
+        "profile2_initial_target_price_distance": 2.8538071065989876,
+        "profile2_macd_price_floor": 0.014269035532994937,
+        "retained_profit_fraction": 0.8,
+        "rsi_deep_oversold": 25.0,
+        "rsi_extreme": 75.0,
+        "rsi_high": 65.0,
+        "rsi_overbought": 70.0,
+        "rsi_oversold": 30.0,
+        "rsi_weak": 35.0,
+        "runner_di_coefficient_floor": 0.5,
+        "runner_profit_multiple": 15.0,
+        "runner_target_atr_multiple": 3.0,
+        "secondary_stop_atr_multiple": 1.0,
+        "standard_h4_bars": 8,
+        "standard_profit_multiple": 4.0,
+        "stop_atr_multiple": 1.5,
+        "tbw_average_split": 5.0,
+        "up_minus_di_below_ema": 6.0,
+        "up_minus_di_dynamic_base": 9.0,
+        "up_minus_di_exit": 5.5
+      },
+      "instrument": "USD_JPY",
+      "macd_shift": 1,
+      "profile_1_risk_multiplier": 0.75,
+      "profile_1_units": 1333.3333333333333,
+      "profile_2_risk_multiplier": 1.0,
+      "profile_2_units": 1000.0,
+      "snapshots": {
+        "adx_period": 14,
+        "atr_period": 14,
+        "bollinger_deviations": 2.0,
+        "bollinger_period": 20,
+        "ema_200_period": 200,
+        "historical_reference_shift": 100,
+        "legacy_ema_100_period": 100,
+        "legacy_ema_50_period": 50,
+        "legacy_lwa_240_period": 240,
+        "ma_5_period": 5,
+        "macd_fast_period": 10,
+        "macd_signal_period": 7,
+        "macd_slow_period": 21,
+        "output_bars": 50,
+        "rsi_period": 14,
+        "sma_25_period": 25,
+        "trend_windows": [
+          [
+            47,
+            49
+          ],
+          [
+            46,
+            48
+          ],
+          [
+            35,
+            48
+          ],
+          [
+            10,
+            49
+          ],
+          [
+            0,
+            48
+          ]
+        ]
+      },
+      "trade_macd_lookback": 3
+    }
+  ],
+  "schema_version": 1
+}

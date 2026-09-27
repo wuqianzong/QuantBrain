@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 
 from quantbrain.control import StrategyControlStore
+from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
+from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
 class StrategyControlStoreTests(unittest.TestCase):
@@ -64,7 +67,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             }
             path.write_text(json.dumps(legacy), encoding="utf-8")
             migrated = StrategyControlStore(path).load()
-        self.assertEqual(migrated["schema_version"], 2)
+        self.assertEqual(migrated["schema_version"], 3)
         self.assertTrue(migrated["strategies"]["profile_1"]["enabled"])
         self.assertTrue(migrated["strategies"]["profile_2"]["enabled"])
         self.assertFalse(migrated["practice_execution_enabled"])
@@ -85,6 +88,43 @@ class StrategyControlStoreTests(unittest.TestCase):
             unchanged = store.update_strategy("profile_1", {"enabled": False})
         self.assertEqual(unchanged["revision"], initial["revision"])
         self.assertFalse(store.audit_path.exists())
+
+    def test_pair_profile_entry_and_parameters_are_persistent_and_audited(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = StrategyControlStore(Path(directory) / "control.json")
+            profile = {
+                "enabled": True,
+                "parameters": {
+                    "units": 1000.0,
+                    "risk_multiplier": 1.0,
+                    "entries": asdict(RuleBasedTrendConfig()),
+                    "exits": asdict(RuleBasedExitConfig()),
+                },
+            }
+            store.configure_rule_pairs(
+                {"EUR_USD": {"profile_1": profile, "profile_2": profile}}
+            )
+            changed = store.update_pair_profile(
+                "EUR_USD",
+                1,
+                {
+                    "enabled": False,
+                    "parameters": {
+                        "units": 1250,
+                        "entries": {"profile1_rsi_max": 66.0},
+                        "exits": {"runner_profit_multiple": 18.0},
+                    },
+                },
+            )
+            loaded = store.load()["pair_profiles"]["EUR_USD"]
+            audits = [json.loads(line) for line in store.audit_path.read_text().splitlines()]
+        self.assertFalse(changed["pair_profiles"]["EUR_USD"]["profile_1"]["enabled"])
+        self.assertEqual(loaded["profile_1"]["parameters"]["units"], 1250)
+        self.assertEqual(loaded["profile_1"]["parameters"]["entries"]["profile1_rsi_max"], 66.0)
+        self.assertEqual(loaded["profile_1"]["parameters"]["exits"]["runner_profit_multiple"], 18.0)
+        self.assertEqual(loaded["profile_2"]["parameters"]["entries"]["profile1_rsi_max"], 68.0)
+        self.assertEqual(audits[-1]["instrument"], "EUR_USD")
+        self.assertEqual(audits[-1]["profile"], 1)
 
 
 if __name__ == "__main__":

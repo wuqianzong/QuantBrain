@@ -532,6 +532,36 @@ class OandaBroker(BrokerAdapter):
             payload={"units": "ALL"},
         )
 
+    def set_trade_client_extensions(
+        self,
+        trade_id: str,
+        *,
+        client_id: str,
+        tag: str,
+        comment: str,
+    ) -> Mapping[str, Any]:
+        """Backfill identity on an already-open trade that has none.
+
+        Needed for trades opened before ``tradeClientExtensions`` was added to
+        ``submit_order``; exit management cannot find an untagged trade.
+        """
+
+        self._require_order_submission()
+        if not trade_id:
+            raise ValueError("trade_id is required")
+        return self._request(
+            "PUT",
+            f"/accounts/{urllib.parse.quote(self.config.account_id, safe='-')}/trades/"
+            f"{urllib.parse.quote(str(trade_id), safe='-_')}/clientExtensions",
+            payload={
+                "clientExtensions": {
+                    "id": client_id,
+                    "tag": tag,
+                    "comment": comment,
+                }
+            },
+        )
+
     def cancel_order(self, order_id: str) -> Mapping[str, Any]:
         """Cancel one pending order by broker order ID."""
 
@@ -560,6 +590,11 @@ class OandaBroker(BrokerAdapter):
             )
 
         signed_units = intent.units if intent.side is OrderSide.BUY else -intent.units
+        client_extensions = {
+            "id": intent.client_order_id,
+            "tag": intent.strategy_id,
+            "comment": self._client_comment(intent),
+        }
         order: dict[str, Any] = {
             "type": intent.order_type.value,
             "instrument": intent.instrument,
@@ -567,8 +602,12 @@ class OandaBroker(BrokerAdapter):
             "timeInForce": "FOK" if intent.order_type is OrderType.MARKET else "GTD",
             "positionFill": "DEFAULT",
             "stopLossOnFill": {"price": self._format_price(intent.stop_loss)},
-            "clientExtensions": {
-                "id": intent.client_order_id,
+            "clientExtensions": client_extensions,
+            # OANDA does not copy an order's clientExtensions onto the trade it
+            # opens; tradeClientExtensions must be set explicitly or the filled
+            # trade carries no identity and exit management can never find it.
+            "tradeClientExtensions": {
+                "id": f"{intent.client_order_id}-trade",
                 "tag": intent.strategy_id,
                 "comment": self._client_comment(intent),
             },

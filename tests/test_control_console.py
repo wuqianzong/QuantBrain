@@ -39,6 +39,29 @@ class FakeBroker:
             "hedgingEnabled": False,
         }
 
+    def get_open_trades(self):
+        return [
+            {
+                "id": "11",
+                "instrument": "EUR_USD",
+                "price": "1.14524",
+                "openTime": "2026-09-22T13:30:35Z",
+                "currentUnits": "-1000",
+                "unrealizedPL": "6.27",
+                "clientExtensions": {"comment": "QuantBrain|m=63834|p=2"},
+                "stopLossOrder": {"price": "1.14793"},
+                "takeProfitOrder": {"price": "1.12524"},
+            },
+            {
+                "id": "20",
+                "instrument": "USD_JPY",
+                "price": "150.00",
+                "openTime": "2026-09-20T00:00:00Z",
+                "currentUnits": "500",
+                "unrealizedPL": "-2.10",
+            },
+        ]
+
 
 class ControlConsoleTests(unittest.TestCase):
     def test_account_status_names_and_masks_practice_account(self) -> None:
@@ -74,6 +97,28 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertTrue(state["strategies"]["profile_2"]["enabled"])
         self.assertEqual(state["strategies"]["profile_2"]["parameters"]["units"], 2000)
 
+    def test_console_updates_one_pair_profile_without_disabling_exits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            app = ConsoleApplication(supervisor, token="test-token")
+            state = app.update_pair_profile(
+                "EUR_USD",
+                1,
+                {"enabled": False, "parameters": {"units": 1750}},
+            )
+            activity = supervisor.public_status()["activity"][0]
+        pair = state["pair_profiles"]["EUR_USD"]["profile_1"]
+        self.assertFalse(pair["enabled"])
+        self.assertEqual(pair["parameters"]["units"], 1750)
+        self.assertIn("entries disabled", activity["message"])
+        self.assertIn("exits", (STATIC_DIR / "index.html").read_text().lower())
+
     def test_execution_switch_updates_store_and_practice_broker(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             broker = FakeBroker(False)
@@ -104,6 +149,13 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertIn("JSON.stringify({enabled: requested})", source)
         self.assertIn("Save parameters", source)
         self.assertIn("Live activity", source)
+        self.assertIn("P1/P2 Markets", source)
+        self.assertIn("renderRulePairs", source)
+        self.assertIn("Strategy Settings", source)
+        self.assertIn("open-settings", source)
+        self.assertIn(">Strategies</button>", source)
+        self.assertIn("settingsDialog.showModal()", source)
+        self.assertNotIn("Profile 5 H3", source)
         self.assertIn("`ENTRY ${config.enabled ? 'ON' : 'OFF'}`", source)
         self.assertIn("Exit engine checked", source)
         self.assertNotIn("JSON.stringify({enabled:card.querySelector", source)
@@ -140,6 +192,66 @@ class ControlConsoleTests(unittest.TestCase):
             supervisor.record_activity("rule_based", "INFO", "Cycle complete")
             status = supervisor.public_status()
         self.assertEqual(status["activity"][0]["message"], "Cycle complete")
+        self.assertEqual(status["rule_pairs"]["mode"], "SINGLE_CURRENCY")
+        self.assertEqual(status["rule_pairs"]["pairs"][0]["instrument"], "EUR_USD")
+
+    def test_open_positions_reports_managed_and_unmanaged_trades(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            positions = supervisor.open_positions()
+        managed = next(p for p in positions if p["trade_id"] == "11")
+        unmanaged = next(p for p in positions if p["trade_id"] == "20")
+        self.assertEqual(managed["side"], "SELL")
+        self.assertEqual(managed["units"], 1000.0)
+        self.assertEqual(managed["profile"], 2)
+        self.assertTrue(managed["managed"])
+        self.assertEqual(managed["stop_loss"], 1.14793)
+        self.assertEqual(managed["take_profit"], 1.12524)
+        self.assertEqual(unmanaged["side"], "BUY")
+        self.assertFalse(unmanaged["managed"])
+        self.assertIsNone(unmanaged["profile"])
+
+    def test_exit_management_actions_produce_readable_activity_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            supervisor._record_exit_activity(
+                [
+                    {
+                        "kind": "EXIT_REPLACE",
+                        "trade_id": "11",
+                        "reason": "trailing_lock",
+                        "stop_loss": 1.145,
+                        "take_profit": 1.125,
+                    },
+                    {
+                        "kind": "EXIT_CLOSE",
+                        "trade_id": "11",
+                        "reason": "stop_hit",
+                        "dry_run": True,
+                    },
+                    {"kind": "ENTRY", "profile": 2},
+                ]
+            )
+            status = supervisor.public_status()
+        exit_entries = [item for item in status["activity"] if item["source"] == "exit_management"]
+        entry_entries = [item for item in status["activity"] if item["source"] == "entry_management"]
+        self.assertEqual(len(exit_entries), 2)
+        self.assertEqual(len(entry_entries), 1)
+        self.assertIn("stop-loss 1.145", exit_entries[1]["message"])
+        self.assertIn("trade 11", exit_entries[0]["message"])
+        self.assertIn("[dry run]", exit_entries[0]["message"])
 
     def test_direct_file_mode_stops_before_api_refresh(self) -> None:
         source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
