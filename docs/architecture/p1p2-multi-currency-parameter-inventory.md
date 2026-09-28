@@ -205,6 +205,7 @@ Profile 2 is short-only.
 | M15 RSI | 30 to 100 | RSI | PAIR_PROFILE candidate | Medium |
 | dynamic-scope RSI | 30 to 100 | RSI | PAIR_PROFILE candidate | Medium |
 | H4 RSI | 32 to 75 | RSI | PAIR_PROFILE candidate | Medium |
+| long-term regime guard | price below H4 EMA200 when enabled | Boolean | PAIR_PROFILE | High |
 | direction prerequisite | +DI[-2] < -DI[-2] | relation | GLOBAL | Medium |
 | momentum branch | histogram trend down OR MACD below signal twice + RSI > 40 + MACD trend down + bid < EMA240 | mixed | PAIR_PROFILE candidate | Medium |
 | up-regime +DI floor | > 10 | DI | PAIR_PROFILE candidate | Medium |

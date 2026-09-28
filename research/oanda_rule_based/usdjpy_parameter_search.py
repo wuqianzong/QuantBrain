@@ -70,6 +70,8 @@ def simulate_candidate(
     entry_overrides: dict[str, Any] | None = None,
     exit_overrides: dict[str, Any] | None = None,
     exit_threshold_scale: float = 1.0,
+    profile1_exit_threshold_scale: float | None = None,
+    profile2_exit_threshold_scale: float | None = None,
     units: float = 1000.0,
     slippage_pips_per_side: float = 0.1,
     end_override: str | None = None,
@@ -122,6 +124,23 @@ def simulate_candidate(
     best_price = 0.0
     max_profit_r = 0.0
     trade_seq = 0
+    entry_meta: dict[str, Any] = {}
+    pending_meta: dict[str, Any] = {}
+
+    def decision_meta(decision, trend: dict[str, Any]) -> dict[str, Any]:
+        """Record causal entry-state diagnostics for candidate analysis."""
+        return {
+            "entry_order_type": decision.order_type.value,
+            "entry_h4_rsi": float(trend["rsi"][-1]),
+            "entry_h4_adx": float(trend["adx_main"][-2]),
+            "entry_h4_plus_di": float(trend["adx_plus_di"][-2]),
+            "entry_h4_minus_di": float(trend["adx_minus_di"][-2]),
+            "entry_h4_atr": float(trend["atr"][-1]),
+            "entry_h4_macd": float(trend["macd"][-1]),
+            "entry_h4_macd_signal": float(trend["macd_signal"][-1]),
+            "entry_above_ema200": float(decision.entry_price > float(trend["ema_200"][-1])),
+            "entry_above_lwa240": float(decision.entry_price > float(trend["lwa_240"][-1])),
+        }
 
     def pnl_usd(pos: Position, price: float) -> float:
         quote_pnl = _pnl(pos, price, units)
@@ -139,13 +158,15 @@ def simulate_candidate(
                         "entry_time": position.entry_time, "exit_time": timestamp, "entry_price": position.entry_price,
                         "exit_price": price, "net_usd": net, "net_r": net / position.initial_risk_usd,
                         "initial_risk_usd": position.initial_risk_usd, "max_profit_r": max_profit_r,
-                        "holding_hours": (timestamp - position.entry_time).total_seconds() / 3600.0, "exit_reason": reason})
+                        "holding_hours": (timestamp - position.entry_time).total_seconds() / 3600.0, "exit_reason": reason,
+                        **entry_meta})
         last_activity_h4[position.profile] = current_h4
         position = None
 
-    def open_position(pos: Position):
-        nonlocal position, best_price, max_profit_r, trade_seq
+    def open_position(pos: Position, meta: dict[str, Any]):
+        nonlocal position, best_price, max_profit_r, trade_seq, entry_meta
         position = pos
+        entry_meta = meta
         trade_seq += 1
         best_price = pos.entry_price
         max_profit_r = 0.0
@@ -176,8 +197,9 @@ def simulate_candidate(
             elif float(ask_bar.high) >= pending.decision.entry_price:
                 fill = max(float(ask_bar.open), pending.decision.entry_price) - slip
                 risk = risk_usd(fill, pending.decision.stop_loss)
-                open_position(Position(2, OrderSide.SELL, timestamp, current_h4, fill, pending.decision.stop_loss, pending.decision.take_profit, risk))
+                open_position(Position(2, OrderSide.SELL, timestamp, current_h4, fill, pending.decision.stop_loss, pending.decision.take_profit, risk), pending_meta)
                 pending = None
+                pending_meta = {}
 
         if position is not None:
             if position.side is OrderSide.BUY:
@@ -198,9 +220,12 @@ def simulate_candidate(
             best_price = max(best_price, executable_close) if is_buy else min(best_price, executable_close)
             max_profit_r = max(max_profit_r, profit / position.initial_risk_usd)
             bars_open = max(0, current_h4 - position.entry_h4_index)
+            threshold_scale = (
+                profile1_exit_threshold_scale if position.profile == 1 else profile2_exit_threshold_scale
+            )
             exit_context = ExitFamilyContext(
                 snapshots["M5"], snapshots["M15"], snapshots[scope_name], snapshots["H4"],
-                threshold_scale=exit_threshold_scale,
+                threshold_scale=exit_threshold_scale if threshold_scale is None else threshold_scale,
                 config=exit_config,
             )
             managed = ManagedPosition(str(len(results) + 1), instrument, position.side, 73834 if position.profile == 1 else 63834,
@@ -231,10 +256,11 @@ def simulate_candidate(
             last_activity_h4[decision.profile] = current_h4
             if decision.order_type.value == "LIMIT":
                 pending = Pending(decision, timestamp, timestamp + pd.Timedelta(minutes=decision.expiration_minutes), current_h4)
+                pending_meta = decision_meta(decision, snapshots["H4"])
             else:
                 fill = (float(ask_bar.close) + slip) if decision.side is OrderSide.BUY else (float(bid_bar.close) - slip)
                 risk = risk_usd(fill, decision.stop_loss)
-                open_position(Position(decision.profile, decision.side, timestamp, current_h4, fill, decision.stop_loss, decision.take_profit, risk))
+                open_position(Position(decision.profile, decision.side, timestamp, current_h4, fill, decision.stop_loss, decision.take_profit, risk), decision_meta(decision, snapshots["H4"]))
             break
 
     if position is not None:
@@ -288,6 +314,8 @@ def run_one(args: argparse.Namespace) -> None:
         entry_overrides=entry_overrides,
         exit_overrides=exit_overrides,
         exit_threshold_scale=args.exit_threshold_scale,
+        profile1_exit_threshold_scale=args.profile1_exit_threshold_scale,
+        profile2_exit_threshold_scale=args.profile2_exit_threshold_scale,
         end_override=args.end,
     )
     output = OUT / f"{args.name}.csv.gz"
@@ -299,6 +327,8 @@ def run_one(args: argparse.Namespace) -> None:
         "entry_overrides": entry_overrides,
         "exit_overrides": exit_overrides,
         "exit_threshold_scale": args.exit_threshold_scale,
+        "profile1_exit_threshold_scale": args.profile1_exit_threshold_scale,
+        "profile2_exit_threshold_scale": args.profile2_exit_threshold_scale,
         "end": args.end,
         **metrics(trades),
     }, sort_keys=True), flush=True)
@@ -318,6 +348,8 @@ if __name__ == "__main__":
         type=float,
         default=1.0,
     )
+    parser.add_argument("--profile1-exit-threshold-scale", type=float)
+    parser.add_argument("--profile2-exit-threshold-scale", type=float)
     parser.add_argument("--end", default="2021-01-01")
     parsed = parser.parse_args()
     run_one(parsed) if parsed.name else main()

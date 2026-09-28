@@ -99,6 +99,7 @@ class RuleBasedTrendConfig:
     profile2_far_limit_atr: float = 1.5
     profile2_near_limit_atr: float = 0.5
     profile2_limit_adx_max: float = 22.0
+    profile2_require_below_ema200: bool = False
     market_expiration_minutes: int = 960
     limit_expiration_minutes: int = 4800
     scope_shift: int = 2
@@ -435,6 +436,8 @@ def _profile2_coarse(
     )
     ema50 = _value(trend, "ema_50", -1)
     lwa240 = _value(trend, "lwa_240", -1)
+    if config.profile2_require_below_ema200 and bid >= _value(trend, "ema_200", -1):
+        return False
     filter_match = (
         (
             ema50 > lwa240

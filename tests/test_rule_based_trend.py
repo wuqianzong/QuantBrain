@@ -11,6 +11,7 @@ from quantbrain.strategies.rule_based_trend import (
     EntryOrderType,
     MacdCross,
     RuleBasedTrendContext,
+    RuleBasedTrendConfig,
     RuleBasedTrendEntries,
     current_macd_cross,
     magic_matches_family,
@@ -183,6 +184,17 @@ class RuleBasedEntryTests(unittest.TestCase):
         assert decision is not None
         self.assertEqual(decision.legacy_magic, 63834)
         self.assertIn(decision.order_type, {EntryOrderType.MARKET, EntryOrderType.LIMIT})
+
+        guarded = RuleBasedTrendEntries(
+            RuleBasedTrendConfig(profile2_require_below_ema200=True)
+        ).profile2(context, self.quote)
+        self.assertIsNone(guarded)
+
+        self.trend["ema_200"][-1] = self.quote.bid + 0.01
+        guarded = RuleBasedTrendEntries(
+            RuleBasedTrendConfig(profile2_require_below_ema200=True)
+        ).profile2(context, self.quote)
+        self.assertIsNotNone(guarded)
 
 
 class RuleBasedExitTests(unittest.TestCase):

@@ -81,7 +81,7 @@ legacy preset.
 - pair root: profile enablement, exact order units, exit threshold scale, candle source/count,
   and M5/M15 MACD crossover lookbacks and shift.
 
-The example includes the validated USD/JPY P1 practice candidate. New pair presets
+The example includes the validated USD/JPY P1 and bearish-regime P2 practice candidates. New pair presets
 should be promoted only after the
 walk-forward, cost, tail-retention, and portfolio tests described in the
 parameter inventory.

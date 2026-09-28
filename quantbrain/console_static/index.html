@@ -523,6 +523,11 @@
         `Increasing it allows limit entries in stronger trends. Decreasing it confines them to quieter conditions.`,
         `At 22, ADX 19 may qualify while ADX 27 blocks that limit branch.`
       ),
+      profile2_require_below_ema200: manual(
+        `Requires a new P2 short entry to be below the H4 EMA200, so P2 trades with the long-term bearish regime.`,
+        `Enabling it rejects countertrend shorts above the EMA200 and usually reduces trade frequency. Disabling it permits both bearish-regime and countertrend P2 entries.`,
+        `When enabled, USD/JPY at 148 is rejected if its H4 EMA200 is 146, but it may continue through the remaining gates when price is below 146.`
+      ),
       market_expiration_minutes: manual(
         `Sets how long a market-entry decision remains valid for order metadata and lifecycle handling.`,
         `Increasing it keeps the decision valid longer. Decreasing it makes stale market decisions expire sooner.`,
@@ -761,7 +766,8 @@
       const profile = editor?.dataset.profile ? `P${editor.dataset.profile}` : 'this profile';
       document.querySelector('#parameter-help-title').textContent = parameterLabel(name);
       document.querySelector('#parameter-help-key').textContent = name;
-      document.querySelector('#parameter-help-context').textContent = `${instrument} · ${profile} · current value: ${input.value}`;
+      const currentValue = input.dataset.valueType === 'boolean' ? input.checked : input.value;
+      document.querySelector('#parameter-help-context').textContent = `${instrument} · ${profile} · current value: ${currentValue}`;
       document.querySelector('#parameter-help-purpose').textContent = help.purpose;
       document.querySelector('#parameter-help-effect').textContent = help.effect;
       document.querySelector('#parameter-help-example').textContent = help.example;
@@ -789,6 +795,8 @@
       input.dataset.group = group; input.dataset.name = name;
       if (Array.isArray(value)) {
         input.type = 'text'; input.dataset.valueType = 'json'; input.value = JSON.stringify(value);
+      } else if (typeof value === 'boolean') {
+        input.type = 'checkbox'; input.dataset.valueType = 'boolean'; input.checked = value;
       } else {
         input.type = 'number'; input.step = Number.isInteger(value) ? '1' : 'any'; input.value = value;
       }
@@ -855,6 +863,7 @@
               editor.querySelectorAll('input[data-group]').forEach(input => {
                 let value;
                 if (input.dataset.valueType === 'json') value = JSON.parse(input.value);
+                else if (input.dataset.valueType === 'boolean') value = input.checked;
                 else value = Number(input.value);
                 if (input.dataset.group === 'base') parameters[input.dataset.name] = value;
                 else parameters[input.dataset.group][input.dataset.name] = value;

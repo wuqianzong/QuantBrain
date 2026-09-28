@@ -15,13 +15,14 @@ production file and commit it.
 Current pair policy:
 
 - EUR/USD: P1 and P2 enabled with the established production parameters.
-- USD/JPY: P1 enabled with the frozen 2026-09-28 research candidate; P2 is
-  disabled.
+- USD/JPY: P1 and P2 enabled with the frozen 2026-09-28 research candidates.
+  P2 requires price below the H4 EMA200 and H4 RSI at least 40 before entry.
 - GBP/USD: absent from the registry.
 
 For USD/JPY P1, `profile_1_units=1000` is the submitted order size and
 `profile_1_exit_threshold_scale=0.75` independently preserves the tested
-exit-profit threshold calibration. See
+exit-profit threshold calibration. P2 uses 1,000 units and an exit threshold
+scale of 1.0. See
 `docs/architecture/p1p2-usdjpy-parameter-study.md` for the validation record.
 
 The complete human-readable definition, usage guidance, change behavior, and

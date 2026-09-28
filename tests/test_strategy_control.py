@@ -67,7 +67,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             }
             path.write_text(json.dumps(legacy), encoding="utf-8")
             migrated = StrategyControlStore(path).load()
-        self.assertEqual(migrated["schema_version"], 5)
+        self.assertEqual(migrated["schema_version"], 6)
         self.assertTrue(migrated["strategies"]["profile_1"]["enabled"])
         self.assertTrue(migrated["strategies"]["profile_2"]["enabled"])
         self.assertFalse(migrated["practice_execution_enabled"])
@@ -122,7 +122,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             migrated = StrategyControlStore(path).load()
 
         parameters = migrated["pair_profiles"]["USD_JPY"]["profile_1"]["parameters"]
-        self.assertEqual(migrated["schema_version"], 5)
+        self.assertEqual(migrated["schema_version"], 6)
         self.assertAlmostEqual(parameters["units"], 1000.0)
         self.assertEqual(parameters["exit_threshold_scale"], 0.75)
 

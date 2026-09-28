@@ -43,17 +43,21 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
     def test_example_config_loads_nested_pair_parameters(self) -> None:
         portfolio = load_rule_based_portfolio("config/p1p2_pairs.example.json")
         self.assertEqual([item.instrument for item in portfolio.pairs], ["EUR_USD", "USD_JPY"])
-        self.assertEqual(portfolio.pairs[1].enabled_profiles, (1,))
+        self.assertEqual(portfolio.pairs[1].enabled_profiles, (1, 2))
+        self.assertTrue(portfolio.pairs[1].entries.profile2_require_below_ema200)
+        self.assertEqual(portfolio.pairs[1].entries.profile2_trend_rsi_min, 40.0)
         self.assertAlmostEqual(portfolio.pairs[1].entries.profile1_target_price_distance, 7.1345177665)
 
     def test_production_config_preserves_complete_usdjpy_candidate(self) -> None:
         portfolio = load_rule_based_portfolio("config/p1p2_pairs.production.json")
         self.assertEqual([item.instrument for item in portfolio.pairs], ["EUR_USD", "USD_JPY"])
         usd_jpy = portfolio.pairs[1]
-        self.assertEqual(usd_jpy.enabled_profiles, (1,))
+        self.assertEqual(usd_jpy.enabled_profiles, (1, 2))
         self.assertAlmostEqual(usd_jpy.profile_1_units, 1000.0)
         self.assertAlmostEqual(usd_jpy.profile_1_exit_threshold_scale, 0.75)
         self.assertAlmostEqual(usd_jpy.entries.profile1_minimum_stop_distance, 0.4280710659898481)
+        self.assertTrue(usd_jpy.entries.profile2_require_below_ema200)
+        self.assertEqual(usd_jpy.entries.profile2_trend_rsi_min, 40.0)
         self.assertAlmostEqual(usd_jpy.exits.profile1_initial_target_price_distance, 7.134517766497469)
 
     def test_config_rejects_unknown_parameter_names(self) -> None:

@@ -9,7 +9,9 @@
       ],
       "profile_1_units": 1000.0,
       "profile_2_units": 1000.0,
-      "entries": {},
+      "entries": {
+        "profile2_require_below_ema200": false
+      },
       "exits": {},
       "snapshots": {},
       "profile_1_exit_threshold_scale": 1.0,
@@ -18,7 +20,8 @@
     {
       "instrument": "USD_JPY",
       "enabled_profiles": [
-        1
+        1,
+        2
       ],
       "profile_1_units": 1000.0,
       "profile_2_units": 1000.0,
@@ -26,7 +29,9 @@
         "profile1_target_price_distance": 7.134517766497469,
         "profile2_target_price_distance": 2.8538071065989876,
         "profile1_minimum_stop_distance": 0.4280710659898481,
-        "stop_atr_multiple": 1.5
+        "stop_atr_multiple": 1.5,
+        "profile2_require_below_ema200": true,
+        "profile2_trend_rsi_min": 40.0
       },
       "exits": {
         "profile1_initial_target_price_distance": 7.134517766497469,

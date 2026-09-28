@@ -12,7 +12,7 @@ import json
 import os
 import threading
 from copy import deepcopy
-from dataclasses import fields
+from dataclasses import asdict, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -21,7 +21,7 @@ from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
-CONTROL_SCHEMA_VERSION = 5
+CONTROL_SCHEMA_VERSION = 6
 STRATEGY_IDS = ("profile_1", "profile_2", "profile_5_h3_shadow")
 
 
@@ -286,13 +286,20 @@ class StrategyControlStore:
     def _migrate(self, state: Any) -> dict[str, Any]:
         if not isinstance(state, dict):
             raise ValueError("strategy control state must be an object")
-        if state.get("schema_version") in {1, 2, 3, 4}:
+        if state.get("schema_version") in {1, 2, 3, 4, 5}:
             migrated = deepcopy(state)
             previous_version = int(migrated["schema_version"])
             if previous_version <= 3:
                 for profiles in migrated.get("pair_profiles", {}).values():
                     for profile in profiles.values():
                         self._split_legacy_multiplier(profile.get("parameters", {}))
+            if previous_version <= 5:
+                for profiles in migrated.get("pair_profiles", {}).values():
+                    for profile in profiles.values():
+                        parameters = profile.get("parameters", {})
+                        entries = parameters.get("entries", {})
+                        for name, value in asdict(RuleBasedTrendConfig()).items():
+                            entries.setdefault(name, value)
             for strategy_id in ("profile_1", "profile_2"):
                 strategy = migrated.get("strategies", {}).get(strategy_id, {})
                 if isinstance(strategy, dict):

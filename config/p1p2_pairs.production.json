@@ -40,7 +40,8 @@
           240
         ],
         "scope_shift": 2,
-        "stop_atr_multiple": 1.5
+        "stop_atr_multiple": 1.5,
+        "profile2_require_below_ema200": false
       },
       "exits": {
         "activation_profit_multiple": 3.0,
@@ -139,7 +140,8 @@
       "candle_price": "B",
       "compared_macd_lookback": 3,
       "enabled_profiles": [
-        1
+        1,
+        2
       ],
       "entries": {
         "limit_expiration_minutes": 4800,
@@ -163,7 +165,7 @@
         "profile2_signal_atr_ratio": 0.1,
         "profile2_target_price_distance": 2.8538071065989876,
         "profile2_trend_rsi_max": 75.0,
-        "profile2_trend_rsi_min": 32.0,
+        "profile2_trend_rsi_min": 40.0,
         "profile2_up_regime_plus_di_min": 10.0,
         "profile2_weak_pullback_rsi_min": 50.0,
         "scope_ma_periods": [
@@ -173,7 +175,8 @@
           240
         ],
         "scope_shift": 2,
-        "stop_atr_multiple": 1.5
+        "stop_atr_multiple": 1.5,
+        "profile2_require_below_ema200": true
       },
       "exits": {
         "activation_profit_multiple": 3.0,
