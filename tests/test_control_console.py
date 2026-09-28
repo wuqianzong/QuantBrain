@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import fields
 from pathlib import Path
 
 from quantbrain.brokers.oanda import OandaConfig
@@ -16,6 +17,8 @@ from quantbrain.services.control_console import (
 )
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings
 from quantbrain.services.oanda_rule_based_trend import RuleBasedOandaSettings
+from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
+from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
 class FakeBroker:
@@ -162,6 +165,20 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertNotIn("Portfolio risk scale", source)
         self.assertNotIn("Portfolio unit baseline", source)
         self.assertNotIn("JSON.stringify({enabled:card.querySelector", source)
+
+    def test_every_editable_pair_parameter_has_embedded_help(self) -> None:
+        source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        parameter_names = {
+            "units",
+            "exit_threshold_scale",
+            *(item.name for item in fields(RuleBasedTrendConfig)),
+            *(item.name for item in fields(RuleBasedExitConfig)),
+        }
+        self.assertIn('id="parameter-help-dialog"', source)
+        self.assertIn("className = 'parameter-info'", source)
+        self.assertIn("openParameterHelp(group, name, input)", source)
+        for name in parameter_names:
+            self.assertIn(f"{name}: manual(", source, name)
 
     def test_supervisor_activity_feed_summarizes_rule_outcome(self) -> None:
         result = {

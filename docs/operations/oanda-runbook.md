@@ -101,6 +101,12 @@ are eligible, while worker health only says the latest evaluation completed
 without an operational error. **Run now** performs an immediate evaluation; it
 never changes the entry switch.
 
+Every editable pair parameter has an information button. It opens an embedded
+manual with the parameter's purpose, the effect of increasing or decreasing it,
+a numerical example, and whether the change applies to new entries or existing
+positions. Read this help before changing an unfamiliar parameter; exit settings
+take effect on the next management cycle for positions that are already open.
+
 The **Live activity** panel shows the newest strategy work first: cycle starts,
 per-profile entry outcomes, selected M30/H4 scope, market timestamp, open
 positions checked by the exit engine, order/exit actions, shadow progress, and

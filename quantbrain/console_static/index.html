@@ -138,6 +138,9 @@
     .parameter-group-title { grid-column: 1 / -1; margin-top: 7px; color: var(--amber); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
     .parameter-grid label { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
     .parameter-grid input { width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid #3a4a42; border-radius: 7px; background: #09100d; color: var(--ink); font: 12px/1.2 inherit; }
+    .parameter-label-row { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-height: 22px; }
+    .parameter-info { flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid #476252; border-radius: 50%; color: var(--green); background: #132019; font: 800 12px/18px ui-sans-serif, system-ui, sans-serif; }
+    .parameter-info:hover, .parameter-info:focus-visible { border-color: var(--green); background: #20382b; outline: none; }
     .pair-save-row { display: flex; justify-content: flex-end; margin-top: 11px; }
     dialog.settings-dialog { width: min(1180px, calc(100% - 30px)); max-height: calc(100vh - 34px); padding: 0; border: 1px solid #405448; border-radius: 18px; color: var(--ink); background: #0b100e; box-shadow: 0 24px 90px rgba(0,0,0,.72); }
     dialog.settings-dialog::backdrop { background: rgba(1,5,3,.78); backdrop-filter: blur(5px); }
@@ -151,6 +154,16 @@
     .settings-nav button.active { color: var(--ink); background: #26382f; }
     .settings-content { min-width: 0; padding: 4px 22px 25px; }
     .settings-content .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    dialog.parameter-help-dialog { width: min(560px, calc(100% - 34px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid #4b6857; border-radius: 15px; color: var(--ink); background: #101814; box-shadow: 0 24px 80px rgba(0,0,0,.78); }
+    dialog.parameter-help-dialog::backdrop { background: rgba(1,5,3,.72); backdrop-filter: blur(3px); }
+    .parameter-help-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; padding: 17px 19px; border-bottom: 1px solid var(--line); }
+    .parameter-help-head h3 { margin: 0; font-size: 18px; }
+    .parameter-help-key { margin-top: 3px; color: var(--muted); font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .parameter-help-close { color: var(--ink); background: #2c3832; }
+    .parameter-help-body { display: grid; gap: 15px; padding: 18px 19px 20px; overflow-y: auto; }
+    .parameter-help-context { padding: 9px 11px; border: 1px solid #365043; border-radius: 8px; color: #bdd0c5; background: #0b120f; font-size: 12px; }
+    .parameter-help-section strong { display: block; margin-bottom: 4px; color: var(--amber); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+    .parameter-help-section p { margin: 0; color: #ced8d2; font-size: 13px; }
     .toast { position: fixed; right: 22px; bottom: 22px; max-width: 380px; padding: 12px 15px; border: 1px solid #40614f; border-radius: 10px; background: #17251e; box-shadow: 0 12px 35px rgba(0,0,0,.35); opacity: 0; transform: translateY(10px); pointer-events: none; transition: .2s; }
     .toast.show { opacity: 1; transform: translateY(0); }
     .toast.bad { border-color: #71413f; background: #2b1918; }
@@ -247,6 +260,20 @@
             </section>
           </section>
         </div>
+      </div>
+    </dialog>
+
+    <dialog class="parameter-help-dialog" id="parameter-help-dialog" aria-labelledby="parameter-help-title">
+      <div class="parameter-help-head">
+        <div><h3 id="parameter-help-title">Parameter help</h3><div class="parameter-help-key" id="parameter-help-key"></div></div>
+        <button class="parameter-help-close" id="parameter-help-close" type="button">Close</button>
+      </div>
+      <div class="parameter-help-body">
+        <div class="parameter-help-context" id="parameter-help-context"></div>
+        <div class="parameter-help-section"><strong>What it controls</strong><p id="parameter-help-purpose"></p></div>
+        <div class="parameter-help-section"><strong>Effect of changing it</strong><p id="parameter-help-effect"></p></div>
+        <div class="parameter-help-section"><strong>Example</strong><p id="parameter-help-example"></p></div>
+        <div class="parameter-help-section"><strong>When it applies</strong><p id="parameter-help-applies"></p></div>
       </div>
     </dialog>
 
@@ -364,13 +391,400 @@
       });
     };
     const parameterLabel = name => name.replaceAll('_', ' ').replace(/\b\w/g, value => value.toUpperCase());
+    const manual = (purpose, effect, example) => ({purpose, effect, example});
+    const parameterHelp = {
+      units: manual(
+        `The exact number of base-currency units submitted when this pair/profile opens a new order. It does not change exit thresholds.`,
+        `Increasing it raises profit, loss, margin use, and currency exposure in direct proportion. Decreasing it reduces all four. It does not make the signal more or less selective.`,
+        `EUR/USD at 1,000 units buys or sells €1,000. Changing it to 2,000 doubles the position exposure while leaving every entry and exit rule unchanged.`
+      ),
+      exit_threshold_scale: manual(
+        `Scales the exit engine's account-currency profit milestones. It is independent from order units.`,
+        `Increasing it delays profit-based exit branches because more account-currency profit is required. Decreasing it activates those branches sooner. Price-pattern exits may still act without reaching a profit milestone.`,
+        `With a scale of 0.75 and an activation multiple of 3, the profit activation level is 2.25 account-currency units. A scale of 1.0 makes it 3.0.`
+      ),
+      profile1_target_price_distance: manual(
+        `Sets P1's initial take-profit distance as an absolute quoted-price amount above entry.`,
+        `A larger value places the target farther away and preserves more trend tail, but reduces the chance of a direct target fill. A smaller value realizes profit sooner.`,
+        `For EUR/USD, 0.05 means a target 0.05000 above entry. For USD/JPY, 7.1345 means about ¥7.13 above entry.`
+      ),
+      profile2_target_price_distance: manual(
+        `Sets P2's initial take-profit distance as an absolute quoted-price amount below a short entry.`,
+        `A larger value gives the downtrend more room and seeks a longer move. A smaller value takes profit closer to entry.`,
+        `For EUR/USD, 0.02 places the initial short target 0.02000 below entry.`
+      ),
+      stop_atr_multiple: manual(
+        `Sets the initial protective-stop distance as a multiple of H4 ATR, subject to any profile-specific minimum stop floor.`,
+        `Increasing it widens stops, lowers stop-out frequency, and increases loss per unit. Decreasing it tightens risk but can exit normal volatility sooner.`,
+        `At H4 ATR 0.0040, a value of 1.5 produces a 0.0060 ATR-based stop distance.`
+      ),
+      exits_stop_atr_multiple: manual(
+        `Sets the primary ATR distance used when the exit engine recalculates protective stops.`,
+        `Increasing it gives open positions more room and can preserve trends through volatility, with more giveback. Decreasing it tightens protection and may close trades sooner.`,
+        `At H4 ATR 0.0040, a value of 1.5 places the relevant stop component 0.0060 from its reference.`
+      ),
+      profile1_minimum_stop_distance: manual(
+        `Sets P1's absolute minimum initial stop distance when the ATR-based stop would be smaller.`,
+        `Increasing it prevents tight P1 stops in quiet markets. Decreasing it lets ATR determine a tighter stop more often.`,
+        `If 1.5 × ATR is 0.0020 and this floor is 0.0030, P1 uses 0.0030.`
+      ),
+      profile1_rsi_min: manual(
+        `Requires P1's RSI to be above this lower boundary before a new uptrend entry is allowed.`,
+        `Increasing it rejects more weak-momentum entries. Decreasing it admits more deeply pulled-back or weak setups and usually increases trade frequency.`,
+        `At 30, an RSI of 28 is rejected while an RSI of 42 can continue through the remaining gates.`
+      ),
+      profile1_rsi_max: manual(
+        `Requires P1's RSI to remain below this upper boundary so it does not buy an excessively extended move.`,
+        `Increasing it permits later, hotter entries. Decreasing it is more conservative and rejects more overextended trends.`,
+        `At 68, an RSI of 71 blocks the entry even if the moving-average trend is bullish.`
+      ),
+      profile1_above_regime_minus_di_min: manual(
+        `In P1's above-regime branch, requires bearish -DI to meet this minimum used by the legacy setup classification.`,
+        `Increasing it demands more counter-pressure before entry and normally reduces signals. Decreasing it allows cleaner one-way trends to qualify.`,
+        `At 10, -DI of 8 fails this branch while -DI of 12 can pass it.`
+      ),
+      profile1_below_regime_rsi_max: manual(
+        `Caps P1 RSI in the below-regime recovery branch. This branch looks for an uptrend entry before momentum becomes too extended.`,
+        `Increasing it permits stronger recovery momentum. Decreasing it focuses on earlier, softer recoveries.`,
+        `At 50, a recovery reading of RSI 47 may qualify, while RSI 55 does not.`
+      ),
+      profile1_below_regime_distance_atr_max: manual(
+        `Limits how far price may sit from the regime reference in P1's below-regime branch, measured in ATR.`,
+        `Increasing it accepts entries farther from the reference and raises frequency. Decreasing it requires price to remain closer to the regime boundary.`,
+        `At 1.5, a distance of 1.2 ATR passes and a distance of 1.8 ATR fails.`
+      ),
+      profile2_compared_rsi_min: manual(
+        `Sets the minimum RSI on P2's M15 comparison timeframe.`,
+        `Increasing it avoids shorting already-weak M15 conditions but reduces opportunities. Decreasing it permits later downside entries.`,
+        `At 30, M15 RSI 27 blocks the setup while RSI 38 can continue.`
+      ),
+      profile2_scope_rsi_min: manual(
+        `Sets the minimum RSI on P2's selected M30 or H4 scope timeframe.`,
+        `Increasing it requires more remaining downside room before shorting. Decreasing it allows entries in weaker scope conditions.`,
+        `At 30, scope RSI must be at least 30 for the relevant branch.`
+      ),
+      profile2_trend_rsi_min: manual(
+        `Defines the lower RSI boundary for P2 on the H4 trend timeframe.`,
+        `Increasing it rejects more mature downtrends. Decreasing it allows entries after deeper selling.`,
+        `At 32, an H4 RSI of 29 is considered too weak for a new P2 entry.`
+      ),
+      profile2_trend_rsi_max: manual(
+        `Defines the upper RSI boundary for P2 on the H4 trend timeframe.`,
+        `Increasing it permits shorts when H4 momentum is less bearish or more overbought. Decreasing it demands a more clearly bearish regime.`,
+        `At 75, H4 RSI 78 is outside the permitted range.`
+      ),
+      profile2_momentum_rsi_min: manual(
+        `Sets the minimum RSI for P2's momentum-entry branch before the short setup may trigger.`,
+        `Increasing it selects earlier downside transitions. Decreasing it permits entries after more momentum has already been spent.`,
+        `At 40, RSI 37 fails the momentum branch while RSI 46 can pass.`
+      ),
+      profile2_up_regime_plus_di_min: manual(
+        `Requires +DI to meet this minimum in P2's up-regime reversal branch.`,
+        `Increasing it demands a stronger preceding bullish regime before considering a short reversal. Decreasing it admits milder regimes.`,
+        `At 10, +DI of 7 fails this branch and +DI of 14 can qualify.`
+      ),
+      profile2_down_regime_di_spread_max: manual(
+        `Caps the directional-index spread in P2's down-regime branch.`,
+        `Increasing it accepts stronger directional imbalance and more setups. Decreasing it limits entries to narrower DI conditions.`,
+        `At 13, a DI spread of 9 passes while a spread of 16 is rejected.`
+      ),
+      profile2_signal_atr_ratio: manual(
+        `Sets the minimum signal displacement relative to ATR for P2 confirmation.`,
+        `Increasing it demands a larger volatility-adjusted signal and lowers frequency. Decreasing it admits smaller moves and more noise.`,
+        `At 0.1 with ATR 0.0040, the required displacement is 0.0004.`
+      ),
+      profile2_pullback_rsi_min: manual(
+        `Sets the minimum RSI for P2's standard pullback-entry branch.`,
+        `Increasing it waits for a stronger upward pullback before shorting. Decreasing it permits shallower pullbacks.`,
+        `At 40, a pullback reaching RSI 44 can qualify; RSI 35 cannot.`
+      ),
+      profile2_weak_pullback_rsi_min: manual(
+        `Sets the higher RSI requirement used by P2's weak-trend pullback branch.`,
+        `Increasing it makes the weak-trend branch more selective. Decreasing it creates more entries when the background downtrend is less convincing.`,
+        `At 50, the weak-trend branch waits for RSI to recover to at least 50.`
+      ),
+      profile2_ema_zone_atr: manual(
+        `Defines the width of P2's EMA interaction zone in ATR units.`,
+        `Increasing it treats a wider area around the EMA as a valid pullback zone. Decreasing it requires closer contact with the EMA.`,
+        `At 1.0 and ATR 0.0040, the zone extends 0.0040 around the EMA reference.`
+      ),
+      profile2_far_limit_atr: manual(
+        `Places P2's farther pullback limit order this many ATR units from its reference price.`,
+        `Increasing it seeks a better entry price but reduces fill probability. Decreasing it places the order closer and increases fills.`,
+        `At 1.5 and ATR 0.0040, the far offset is 0.0060.`
+      ),
+      profile2_near_limit_atr: manual(
+        `Places P2's nearer pullback limit order this many ATR units from its reference price.`,
+        `Increasing it moves the near order farther away and lowers fills. Decreasing it makes execution more likely but may worsen entry quality.`,
+        `At 0.5 and ATR 0.0040, the near offset is 0.0020.`
+      ),
+      profile2_limit_adx_max: manual(
+        `Caps ADX for the P2 pullback-limit branches so limit orders are not placed after trend strength becomes excessive.`,
+        `Increasing it allows limit entries in stronger trends. Decreasing it confines them to quieter conditions.`,
+        `At 22, ADX 19 may qualify while ADX 27 blocks that limit branch.`
+      ),
+      market_expiration_minutes: manual(
+        `Sets how long a market-entry decision remains valid for order metadata and lifecycle handling.`,
+        `Increasing it keeps the decision valid longer. Decreasing it makes stale market decisions expire sooner.`,
+        `960 minutes equals 16 hours.`
+      ),
+      limit_expiration_minutes: manual(
+        `Sets the good-till-date lifetime of P2 pending limit orders.`,
+        `Increasing it gives pullbacks more time to fill but leaves stale intent in the market longer. Decreasing it cancels unfilled orders sooner.`,
+        `4,800 minutes equals 80 hours, or about 3.3 calendar days.`
+      ),
+      scope_shift: manual(
+        `Selects how many completed bars back the M30/H4 scope comparison reads.`,
+        `Increasing it uses older information and adds lag. Decreasing it makes scope selection more recent; values must preserve completed-bar causality.`,
+        `A shift of 2 compares against the second prior completed observation rather than the forming candle.`
+      ),
+      scope_ma_periods: manual(
+        `Lists the moving-average periods used to decide whether M30 or H4 supplies the strategy scope.`,
+        `Longer periods make regime selection slower and smoother. Shorter periods react faster and can switch scope more often. This value must be a JSON array.`,
+        `The default [25,50,200,240] combines short, medium, and long trend references.`
+      ),
+      activation_profit_multiple: manual(
+        `Sets the profit level at which the exit engine begins evaluating its profit-management branches, multiplied by the pair's exit threshold scale.`,
+        `Increasing it delays profit management. Decreasing it lets the exit engine react earlier. Pattern-based reasons and non-positive profit can still trigger evaluation.`,
+        `At 3 with exit scale 0.75, activation occurs at 2.25 account-currency profit.`
+      ),
+      divergence_profit_multiple: manual(
+        `Sets the minimum scaled profit required for selected MACD or trend-divergence exits.`,
+        `Increasing it ignores divergence until more profit exists. Decreasing it protects smaller gains sooner.`,
+        `At 2 with scale 0.75, the relevant divergence floor is 1.50.`
+      ),
+      standard_profit_multiple: manual(
+        `Defines the main scaled profit milestone used by many reversal and protection branches.`,
+        `Increasing it gives trades more room before standard profit protection. Decreasing it causes earlier defensive behavior.`,
+        `At 4 with scale 1.0, the standard milestone is 4 account-currency units.`
+      ),
+      intermediate_profit_multiple: manual(
+        `Defines the middle profit tier between standard protection and high-profit management.`,
+        `Increasing it delays intermediate protection. Decreasing it moves trades into that tier sooner.`,
+        `A value of 5 with scale 0.75 represents 3.75 account-currency units.`
+      ),
+      high_profit_multiple: manual(
+        `Defines the high-profit tier used by stronger reversal and extension rules.`,
+        `Increasing it reserves these rules for larger winners. Decreasing it invokes them on more ordinary gains.`,
+        `At 10 and scale 0.75, the high-profit tier starts at 7.5.`
+      ),
+      runner_profit_multiple: manual(
+        `Defines when a profitable position qualifies for runner-style management.`,
+        `Increasing it preserves ordinary trades under earlier logic and creates fewer runners. Decreasing it promotes more trades to runner handling.`,
+        `At 15 and scale 1.0, runner logic begins around 15 account-currency profit units.`
+      ),
+      maximum_profit_multiple: manual(
+        `Sets the upper profit reference used by age-adjusted momentum and maximum-profit logic.`,
+        `Increasing it allows larger gains before maximum-tier behavior. Decreasing it makes that behavior engage sooner.`,
+        `At 20 with scale 0.75, the unadjusted reference is 15 account-currency units.`
+      ),
+      retained_profit_fraction: manual(
+        `Sets the fraction of peak normalized profit that P2 should retain before its drawdown branch reacts.`,
+        `Increasing it tolerates less giveback and protects winners sooner. Decreasing it allows a larger retracement in pursuit of a longer tail.`,
+        `At 0.8, a peak of 10 normalized units reaches the giveback condition below 8.`
+      ),
+      early_h4_bars: manual(
+        `Defines the early-life boundary for exit rules measured in completed H4 bars since entry.`,
+        `Increasing it keeps a trade in early-stage stop logic longer. Decreasing it transitions sooner to mature-trade rules.`,
+        `A value of 3 treats roughly the first 12 market hours as the early phase.`
+      ),
+      standard_h4_bars: manual(
+        `Defines the standard age boundary used by mature exit and drawdown branches.`,
+        `Increasing it delays age-dependent protection. Decreasing it applies mature-trade rules sooner.`,
+        `A value of 8 corresponds to about 32 market hours of H4 bars.`
+      ),
+      extended_h4_bars: manual(
+        `Defines when a position is considered extended in age.`,
+        `Increasing it lets slow trades run longer before extended-age logic. Decreasing it treats positions as old sooner.`,
+        `A value of 18 corresponds to roughly 72 market hours.`
+      ),
+      age_tenths_divisor: manual(
+        `Controls the faster age adjustment that divides H4 bars by this value in selected thresholds.`,
+        `Increasing it weakens the age effect. Decreasing it makes thresholds change faster as a trade gets older.`,
+        `With divisor 10 and 8 H4 bars, the age term contributes 0.8.`
+      ),
+      age_hundredths_divisor: manual(
+        `Controls the slower age adjustment that divides H4 bars by this value in long-horizon profit thresholds.`,
+        `Increasing it makes age matter less. Decreasing it raises or lowers age-adjusted levels faster.`,
+        `With divisor 100 and 20 H4 bars, the age term contributes 0.20.`
+      ),
+      secondary_stop_atr_multiple: manual(
+        `Sets the secondary ATR distance used by later protective-stop branches.`,
+        `Increasing it produces wider secondary stops and more giveback. Decreasing it locks price more tightly.`,
+        `At ATR 0.0040 and value 1.0, the secondary offset is 0.0040.`
+      ),
+      momentum_target_atr_multiple: manual(
+        `Sets the distance from the selected indicator reference to the momentum take-profit target.`,
+        `Increasing it seeks a longer momentum extension. Decreasing it brings momentum targets closer.`,
+        `At ATR 0.0040 and value 6, the ATR component of the target is 0.0240.`
+      ),
+      runner_target_atr_multiple: manual(
+        `Sets the ATR extension used for runner take-profit targets.`,
+        `Increasing it preserves more long-tail potential but lowers target-hit frequency. Decreasing it realizes runner gains sooner.`,
+        `At ATR 0.0040 and value 3, the runner target adds a 0.0120 ATR component.`
+      ),
+      macd_atr_strength: manual(
+        `Sets the minimum MACD strength relative to ATR for selected momentum classifications.`,
+        `Increasing it requires stronger volatility-adjusted momentum and reduces qualifying branches. Decreasing it accepts weaker MACD signals.`,
+        `At 0.5, the MACD-strength test must reach half of its configured ATR-relative reference.`
+      ),
+      ibb_extension_atr: manual(
+        `Defines how far price must extend beyond an indicator Bollinger Band in ATR units for selected exhaustion exits.`,
+        `Increasing it requires a more extreme extension. Decreasing it recognizes exhaustion sooner.`,
+        `At 1.0, price must extend one ATR beyond the referenced band condition.`
+      ),
+      runner_di_coefficient_floor: manual(
+        `Sets the minimum directional-index coefficient used when calculating runner protection.`,
+        `Increasing it prevents very loose coefficient values and generally tightens the runner formula. Decreasing it lets weak directional readings have more influence.`,
+        `At 0.5, the formula never uses a DI coefficient below one half.`
+      ),
+      profile1_initial_target_price_distance: manual(
+        `Sets P1's fallback initial exit target distance as an absolute quoted-price amount.`,
+        `Increasing it moves the initial target farther away. Decreasing it realizes the fixed-target component sooner.`,
+        `For EUR/USD, 0.05 means 0.05000 above entry; USD/JPY requires a JPY-scaled value.`
+      ),
+      profile2_initial_target_price_distance: manual(
+        `Sets P2's fallback initial exit target distance as an absolute quoted-price amount.`,
+        `Increasing it moves a short target farther below entry. Decreasing it brings that target closer.`,
+        `For EUR/USD, 0.02 means 0.02000 below a short entry.`
+      ),
+      profile2_macd_price_floor: manual(
+        `Sets P2's absolute-price floor for selected MACD comparisons and guards against treating tiny moves as meaningful.`,
+        `Increasing it requires a larger MACD-related price move. Decreasing it makes the exit logic sensitive to smaller movements.`,
+        `EUR/USD uses 0.0001, while USD/JPY uses a larger JPY-scaled value.`
+      ),
+      rsi_oversold: manual(
+        `Defines the standard oversold RSI boundary used by exit reversal tests.`,
+        `Increasing it labels more readings as oversold and can trigger reversal protection sooner. Decreasing it requires deeper weakness.`,
+        `At 30, RSI 28 is oversold and RSI 35 is not.`
+      ),
+      rsi_deep_oversold: manual(
+        `Defines the more extreme oversold boundary for high-conviction exhaustion logic.`,
+        `Increasing it makes deep-oversold status easier to reach. Decreasing it reserves the condition for more extreme selling.`,
+        `At 25, RSI 22 qualifies as deeply oversold.`
+      ),
+      rsi_weak: manual(
+        `Defines a weak-RSI boundary used in trend exhaustion and runner decisions.`,
+        `Increasing it classifies more conditions as weak. Decreasing it requires clearer weakness.`,
+        `At 35, RSI 33 is weak while RSI 42 is not.`
+      ),
+      rsi_high: manual(
+        `Defines a high-RSI boundary below the formal overbought level.`,
+        `Increasing it requires stronger upside momentum. Decreasing it lets high-RSI branches react earlier.`,
+        `At 65, RSI 67 is high even though it has not reached the 70 overbought level.`
+      ),
+      rsi_overbought: manual(
+        `Defines the standard overbought RSI boundary used by reversal and protection tests.`,
+        `Increasing it waits for a more extended move. Decreasing it recognizes overbought conditions sooner.`,
+        `At 70, RSI 73 is overbought and RSI 66 is not.`
+      ),
+      rsi_extreme: manual(
+        `Defines the most extreme upper RSI boundary used by high-profit reversal logic.`,
+        `Increasing it makes the condition rarer. Decreasing it allows extreme-RSI protection to engage sooner.`,
+        `At 75, RSI 78 qualifies as extreme.`
+      ),
+      adx_up_momentum_min: manual(
+        `Sets the minimum ADX used to classify P1/uptrend momentum for exit management.`,
+        `Increasing it demands a stronger trend before momentum-style protection. Decreasing it uses momentum logic in weaker trends.`,
+        `At 10, ADX 8 is below the uptrend momentum floor.`
+      ),
+      adx_down_momentum_min: manual(
+        `Sets the minimum ADX used to classify P2/downtrend momentum for exit management.`,
+        `Increasing it makes downtrend momentum classification stricter. Decreasing it admits weaker trends.`,
+        `At 20, ADX 24 can qualify while ADX 17 cannot.`
+      ),
+      adx_strong: manual(
+        `Defines the ADX level considered a strong trend by selected exit branches.`,
+        `Increasing it makes strong-trend status rarer. Decreasing it preserves more trades under strong-trend behavior.`,
+        `At 50, ADX 54 is classified as strong.`
+      ),
+      adx_max: manual(
+        `Caps the ADX range used by momentum branches and prevents extreme readings from being treated like ordinary trends.`,
+        `Increasing it keeps momentum logic active at more extreme ADX values. Decreasing it switches away sooner.`,
+        `At 60, ADX 64 is beyond the configured momentum range.`
+      ),
+      di_very_low: manual(
+        `Defines a very-low directional-index boundary for weak-direction exit conditions.`,
+        `Increasing it classifies more DI readings as very low. Decreasing it reserves the label for near-zero directional pressure.`,
+        `At 3, a DI reading of 2.4 is very low.`
+      ),
+      di_low: manual(
+        `Defines the standard low directional-index boundary used by momentum stop selection.`,
+        `Increasing it makes the low-DI condition easier to meet. Decreasing it requires weaker opposing pressure.`,
+        `At 5, a DI reading of 4 qualifies as low.`
+      ),
+      up_minus_di_exit: manual(
+        `Sets the -DI boundary used by selected P1/uptrend exit decisions.`,
+        `Increasing it allows those branches under more bearish pressure. Decreasing it requires -DI to be especially low.`,
+        `At 5.5, -DI 5 can satisfy the condition while -DI 7 cannot.`
+      ),
+      up_minus_di_below_ema: manual(
+        `Sets the -DI boundary for the P1 condition where price is below its EMA reference.`,
+        `Increasing it broadens that branch. Decreasing it restricts it to weaker bearish pressure.`,
+        `At 6, -DI 5.7 is within the boundary.`
+      ),
+      up_minus_di_dynamic_base: manual(
+        `Provides the base -DI level for P1's dynamic directional threshold.`,
+        `Increasing it makes the dynamic test more permissive to bearish pressure. Decreasing it requires cleaner bullish direction.`,
+        `At 9, the dynamic formula begins from a -DI reference of 9 before its adjustments.`
+      ),
+      di_standard: manual(
+        `Defines the general directional-index boundary shared by several exit classifications.`,
+        `Increasing it makes the relevant low/acceptable-DI conditions easier to meet. Decreasing it demands a cleaner directional setup.`,
+        `At 10, DI 8 is below the standard boundary and DI 13 is above it.`
+      ),
+      ibb_extreme_score: manual(
+        `Defines the indicator Bollinger Band score considered an extreme price condition.`,
+        `Increasing it waits for a rarer, larger extension. Decreasing it makes extreme-condition exits more sensitive.`,
+        `At 3.5, a score of 3.8 is extreme while 3.1 is not.`
+      ),
+      tbw_average_split: manual(
+        `Sets the TBW average boundary used to separate lower and higher trend-bandwidth regimes.`,
+        `Increasing it keeps more observations in the lower-TBW branch. Decreasing it classifies more observations as high TBW.`,
+        `At 5, a TBW average of 4.2 uses the lower branch and 6.0 uses the higher branch.`
+      ),
+      processed_extrema_groups: manual(
+        `Sets how many recent processed swing-high or swing-low groups the exit engine uses to place protective levels.`,
+        `Increasing it considers more historical extrema and can produce more conservative stops. Decreasing it focuses on the newest structure.`,
+        `At 2, the engine considers the two most recent qualifying extrema groups.`
+      )
+    };
+    const helpDialog = document.querySelector('#parameter-help-dialog');
+    const openParameterHelp = (group, name, input) => {
+      const help = parameterHelp[`${group}_${name}`] || parameterHelp[name] || manual(
+        `Controls the ${parameterLabel(name).toLowerCase()} rule for this pair and profile.`,
+        `Changing it alters only the rule represented by this field. Validate unfamiliar values in a backtest before promoting them.`,
+        `The current configured value is ${input.value}.`
+      );
+      const editor = input.closest('.pair-editor');
+      const instrument = editor?.dataset.instrument?.replace('_', '/') || 'this pair';
+      const profile = editor?.dataset.profile ? `P${editor.dataset.profile}` : 'this profile';
+      document.querySelector('#parameter-help-title').textContent = parameterLabel(name);
+      document.querySelector('#parameter-help-key').textContent = name;
+      document.querySelector('#parameter-help-context').textContent = `${instrument} · ${profile} · current value: ${input.value}`;
+      document.querySelector('#parameter-help-purpose').textContent = help.purpose;
+      document.querySelector('#parameter-help-effect').textContent = help.effect;
+      document.querySelector('#parameter-help-example').textContent = help.example;
+      document.querySelector('#parameter-help-applies').textContent = name === 'units'
+        ? 'New orders only. Existing positions keep their original size.'
+        : group === 'entries'
+          ? 'New entry evaluations and newly created pending orders. It does not rewrite an existing position.'
+          : 'The next exit evaluation, including positions that are already open. Entry switches do not disable exit management.';
+      helpDialog.showModal();
+    };
+    document.querySelector('#parameter-help-close').addEventListener('click', () => helpDialog.close());
+    helpDialog.addEventListener('click', event => { if (event.target === helpDialog) helpDialog.close(); });
     const editableEntryParameter = (name, profile) => {
       const shared = new Set(['stop_atr_multiple', 'market_expiration_minutes', 'scope_shift', 'scope_ma_periods']);
       if (profile === 2) shared.add('limit_expiration_minutes');
       return name.startsWith(`profile${profile}_`) || shared.has(name);
     };
     const parameterInput = (group, name, value) => {
-      const label = document.createElement('label'); label.textContent = parameterLabel(name);
+      const label = document.createElement('label');
+      const labelRow = document.createElement('span'); labelRow.className = 'parameter-label-row';
+      const labelText = document.createElement('span'); labelText.textContent = parameterLabel(name);
+      const info = document.createElement('button'); info.type = 'button'; info.className = 'parameter-info';
+      info.textContent = 'i'; info.title = `Explain ${parameterLabel(name)}`; info.setAttribute('aria-label', `Explain ${parameterLabel(name)}`);
       const input = document.createElement('input');
       input.dataset.group = group; input.dataset.name = name;
       if (Array.isArray(value)) {
@@ -378,7 +792,8 @@
       } else {
         input.type = 'number'; input.step = Number.isInteger(value) ? '1' : 'any'; input.value = value;
       }
-      label.appendChild(input); return label;
+      info.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openParameterHelp(group, name, input); });
+      labelRow.append(labelText, info); label.append(labelRow, input); return label;
     };
     const renderProfilePairEditors = configuration => {
       document.querySelectorAll('.pair-settings').forEach(container => {

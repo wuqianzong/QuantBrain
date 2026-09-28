@@ -60,6 +60,10 @@ entries. `QB_RULE_UNITS` and `QB_RULE_EXIT_THRESHOLD_SCALE` remain fallback
 defaults for the standalone single-pair service; they do not scale configured
 pairs in the console.
 
+The console places an information button beside every editable parameter. Its
+embedded manual explains the rule, direction of change, example, and whether
+the value affects future entries or the next exit cycle for open positions.
+
 ## Parameter blocks
 
 Each pair can set these nested blocks. Omitted values use the frozen EUR/USD
