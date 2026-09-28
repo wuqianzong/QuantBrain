@@ -52,6 +52,15 @@ def _masked_account_id(account_id: str) -> str:
     return f"••••{account_id[-4:]}"
 
 
+def _account_state_path(path: Path, account_id: str, default_account_id: str) -> Path:
+    """Keep legacy state on the primary account and isolate every subaccount."""
+
+    if account_id == default_account_id:
+        return path
+    suffix = "".join(character.lower() for character in account_id if character.isalnum())[-12:]
+    return path.with_name(f"{path.stem}.{suffix}{path.suffix}")
+
+
 @dataclass
 class WorkerStatus:
     state: str = "WAITING"
@@ -82,11 +91,14 @@ class PracticeStrategySupervisor:
         self.store = store
         self._base_rule_settings = rule_settings
         self._base_shadow_settings = shadow_settings
-        self._rule_trader = (
-            OandaMultiCurrencyTrendTrader(broker, rule_settings, rule_portfolio)
-            if rule_portfolio is not None
-            else OandaRuleBasedTrendTrader(broker, rule_settings)
+        self._rule_portfolio = rule_portfolio
+        self._default_rule_account_id = broker.config.account_id
+        configured = self.store.configure_account_assignments(
+            self._default_rule_account_id
         )
+        selected_account = configured["account_assignments"]["rule_based"]
+        self.broker.config = replace(self.broker.config, account_id=selected_account)
+        self._rule_trader = self._build_rule_trader(selected_account)
         self.store.configure_rule_pairs(self._pair_control_defaults())
         self._shadow_trader = OandaH3ShadowTrader(shadow_broker, shadow_settings)
         self._lock = threading.RLock()
@@ -102,10 +114,26 @@ class PracticeStrategySupervisor:
         }
         self._activity: deque[dict[str, Any]] = deque(maxlen=100)
         self._account_cache: tuple[float, dict[str, Any]] | None = None
+        self._accounts_cache: tuple[float, list[dict[str, Any]]] | None = None
         persisted_execution = bool(self.store.load()["practice_execution_enabled"])
         self.broker.config = replace(
             self.broker.config, allow_order_submission=persisted_execution
         )
+
+    def _build_rule_trader(self, account_id: str):
+        settings = replace(
+            self._base_rule_settings,
+            state_path=_account_state_path(
+                self._base_rule_settings.state_path,
+                account_id,
+                self._default_rule_account_id,
+            ),
+        )
+        if self._rule_portfolio is not None:
+            return OandaMultiCurrencyTrendTrader(
+                self.broker, settings, self._rule_portfolio
+            )
+        return OandaRuleBasedTrendTrader(self.broker, settings)
 
     def _pair_control_defaults(self) -> dict[str, dict[str, Any]]:
         if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
@@ -210,42 +238,150 @@ class PracticeStrategySupervisor:
         with self._lock:
             if self._account_cache and now - self._account_cache[0] < maximum_age:
                 return dict(self._account_cache[1])
-        try:
-            summary = self.broker.get_account_summary()
-            payload = {
-                "connected": True,
-                "name": str(summary.get("alias") or "Unnamed OANDA practice account"),
-                "account_id": _masked_account_id(self.broker.config.account_id),
-                "environment": "PRACTICE",
-                "currency": summary.get("currency"),
-                "balance": summary.get("balance"),
-                "nav": summary.get("NAV"),
-                "unrealized_pl": summary.get("unrealizedPL"),
-                "open_trade_count": summary.get("openTradeCount"),
-                "pending_order_count": summary.get("pendingOrderCount"),
-                "hedging_enabled": summary.get("hedgingEnabled"),
-                "orders_enabled": self.broker.config.allow_order_submission,
-                "checked_at": _utc_now(),
-            }
-        except Exception as exc:
-            payload = {
-                "connected": False,
-                "name": "OANDA practice account unavailable",
-                "account_id": _masked_account_id(self.broker.config.account_id),
-                "environment": "PRACTICE",
-                "orders_enabled": self.broker.config.allow_order_submission,
-                "error": str(exc),
-                "checked_at": _utc_now(),
-            }
+        with self._cycle_lock:
+            try:
+                summary = self.broker.get_account_summary()
+                payload = {
+                    "connected": True,
+                    "name": str(summary.get("alias") or "Unnamed OANDA practice account"),
+                    "account_id": _masked_account_id(self.broker.config.account_id),
+                    "environment": "PRACTICE",
+                    "currency": summary.get("currency"),
+                    "balance": summary.get("balance"),
+                    "nav": summary.get("NAV"),
+                    "unrealized_pl": summary.get("unrealizedPL"),
+                    "open_trade_count": summary.get("openTradeCount"),
+                    "pending_order_count": summary.get("pendingOrderCount"),
+                    "hedging_enabled": summary.get("hedgingEnabled"),
+                    "orders_enabled": self.broker.config.allow_order_submission,
+                    "checked_at": _utc_now(),
+                }
+            except Exception as exc:
+                payload = {
+                    "connected": False,
+                    "name": "OANDA practice account unavailable",
+                    "account_id": _masked_account_id(self.broker.config.account_id),
+                    "environment": "PRACTICE",
+                    "orders_enabled": self.broker.config.allow_order_submission,
+                    "error": str(exc),
+                    "checked_at": _utc_now(),
+                }
         with self._lock:
             self._account_cache = (now, payload)
         return dict(payload)
 
+    def authorized_accounts(self, *, maximum_age: float = 30.0) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._lock:
+            if self._accounts_cache and now - self._accounts_cache[0] < maximum_age:
+                return [dict(item) for item in self._accounts_cache[1]]
+        with self._cycle_lock:
+            current = self.broker.config.account_id
+            original_config = self.broker.config
+            try:
+                getter = getattr(self.broker, "get_authorized_accounts", None)
+                raw = getter() if getter is not None else [{"id": current}]
+                result: list[dict[str, Any]] = []
+                for item in raw:
+                    account_id = str(item["id"])
+                    self.broker.config = replace(self.broker.config, account_id=account_id)
+                    try:
+                        summary = self.broker.get_account_summary()
+                        result.append(
+                            {
+                                "account_id": account_id,
+                                "masked_account_id": _masked_account_id(account_id),
+                                "name": str(summary.get("alias") or "Unnamed OANDA account"),
+                                "currency": summary.get("currency"),
+                                "hedging_enabled": summary.get("hedgingEnabled"),
+                                "available": True,
+                            }
+                        )
+                    except Exception as exc:
+                        result.append(
+                            {
+                                "account_id": account_id,
+                                "masked_account_id": _masked_account_id(account_id),
+                                "name": "API access unavailable",
+                                "currency": None,
+                                "hedging_enabled": None,
+                                "available": False,
+                                "error": str(exc),
+                            }
+                        )
+            except Exception as exc:
+                result = [
+                    {
+                        "account_id": current,
+                        "masked_account_id": _masked_account_id(current),
+                        "name": "Account discovery failed",
+                        "currency": None,
+                        "hedging_enabled": None,
+                        "available": False,
+                        "error": str(exc),
+                    }
+                ]
+            finally:
+                self.broker.config = original_config
+        with self._lock:
+            self._accounts_cache = (now, result)
+        return [dict(item) for item in result]
+
+    def set_rule_account(self, account_id: str) -> Mapping[str, Any]:
+        """Switch the shared P1/P2 worker only when the old account is flat."""
+
+        with self._cycle_lock:
+            current = self.broker.config.account_id
+            if account_id == current:
+                return self.store.load()
+            allowed = {
+                item["account_id"]: item
+                for item in self.authorized_accounts(maximum_age=0)
+            }
+            if account_id not in allowed:
+                raise ValueError("account is not authorized by the current API token")
+            if not allowed[account_id].get("available"):
+                raise ValueError(
+                    "account is visible but API access is unavailable; regenerate the "
+                    "OANDA personal access token"
+                )
+            open_trades = self.broker.get_open_trades()
+            pending_getter = getattr(self.broker, "get_pending_orders", None)
+            pending_orders = pending_getter() if pending_getter is not None else []
+            if open_trades or pending_orders:
+                raise ValueError(
+                    "close all trades and pending orders on the current rule account "
+                    "before switching"
+                )
+            previous = self.broker.config
+            self.broker.config = replace(
+                previous, account_id=account_id, allow_order_submission=False
+            )
+            try:
+                self.broker.get_account_summary()
+                trader = self._build_rule_trader(account_id)
+            except Exception:
+                self.broker.config = previous
+                raise
+            state = self.store.set_rule_account(account_id)
+            self._rule_trader = trader
+            with self._lock:
+                self._account_cache = None
+                self._accounts_cache = None
+            self.record_activity(
+                "control",
+                "WARNING",
+                "P1/P2 account changed; practice execution was turned off.",
+                {"account_id": _masked_account_id(account_id)},
+            )
+            return state
+
     def open_positions(self) -> list[dict[str, Any]]:
-        try:
-            trades = self.broker.get_open_trades()
-        except Exception as exc:
-            return [{"error": str(exc)}]
+        with self._cycle_lock:
+            try:
+                trades = self.broker.get_open_trades()
+            except Exception as exc:
+                return [{"error": str(exc)}]
         positions: list[dict[str, Any]] = []
         for trade in trades:
             identity = _trade_identity(trade)
@@ -277,6 +413,10 @@ class PracticeStrategySupervisor:
             activity = list(reversed(self._activity))[:40]
         return {
             "account": self.account_status(),
+            "accounts": {
+                "rule_based": self.authorized_accounts(),
+                "selected_rule_account_id": control["account_assignments"]["rule_based"],
+            },
             "control": control,
             "workers": workers,
             "activity": activity,
@@ -641,6 +781,19 @@ class ConsoleApplication:
         )
         return state
 
+    def set_rule_account(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        if set(body) != {"account_id"}:
+            raise ValueError("account request must contain only account_id")
+        state = self.supervisor.set_rule_account(str(body["account_id"]))
+        log_event(
+            LOGGER,
+            logging.WARNING,
+            "console.rule_account.updated",
+            account_id=_masked_account_id(str(body["account_id"])),
+            control_revision=state["revision"],
+        )
+        return state
+
 
 def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler]:
     class ConsoleHandler(BaseHTTPRequestHandler):
@@ -666,6 +819,19 @@ def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler
                     state = application.set_practice_execution(body)
                 except (ValueError, json.JSONDecodeError) as exc:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, {"control": state})
+                return
+            if path == "/api/accounts/rule_based":
+                if not self._authorized():
+                    return
+                try:
+                    state = application.set_rule_account(self._read_json())
+                except (ValueError, json.JSONDecodeError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                except Exception as exc:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
                     return
                 self._json(HTTPStatus.OK, {"control": state})
                 return

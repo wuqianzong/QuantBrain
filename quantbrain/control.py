@@ -21,7 +21,7 @@ from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
-CONTROL_SCHEMA_VERSION = 6
+CONTROL_SCHEMA_VERSION = 7
 STRATEGY_IDS = ("profile_1", "profile_2", "profile_5_h3_shadow")
 
 
@@ -37,6 +37,7 @@ def default_control_state() -> dict[str, Any]:
         "created_at": now,
         "updated_at": now,
         "practice_execution_enabled": False,
+        "account_assignments": {"rule_based": None},
         "pair_profiles": {},
         "strategies": {
             "profile_1": {
@@ -100,6 +101,48 @@ class StrategyControlStore:
                     "control": "practice_execution_enabled",
                     "before": before,
                     "after": enabled,
+                }
+            )
+            return deepcopy(state)
+
+    def configure_account_assignments(self, rule_account_id: str) -> dict[str, Any]:
+        """Set the initial rule account without replacing an operator selection."""
+
+        with self._lock:
+            state = self.load()
+            if state["account_assignments"]["rule_based"] is not None:
+                return deepcopy(state)
+            state["account_assignments"]["rule_based"] = rule_account_id
+            state["revision"] = int(state["revision"]) + 1
+            state["updated_at"] = _now()
+            self._write(state)
+            return deepcopy(state)
+
+    def set_rule_account(
+        self, account_id: str, *, actor: str = "local-console"
+    ) -> dict[str, Any]:
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise ValueError("account_id must be a non-empty string")
+        with self._lock:
+            state = self.load()
+            before = state["account_assignments"]["rule_based"]
+            if before == account_id:
+                return deepcopy(state)
+            state["account_assignments"]["rule_based"] = account_id
+            state["practice_execution_enabled"] = False
+            state["revision"] = int(state["revision"]) + 1
+            state["updated_at"] = _now()
+            self._write(state)
+            self._append_audit(
+                {
+                    "schema_version": 1,
+                    "revision": state["revision"],
+                    "changed_at": state["updated_at"],
+                    "actor": actor,
+                    "control": "rule_based_account",
+                    "before": before,
+                    "after": account_id,
+                    "practice_execution_after": False,
                 }
             )
             return deepcopy(state)
@@ -276,6 +319,12 @@ class StrategyControlStore:
             raise ValueError("control revision must be a non-negative integer")
         if not isinstance(state.get("practice_execution_enabled"), bool):
             raise ValueError("practice_execution_enabled must be true or false")
+        assignments = state.get("account_assignments")
+        if not isinstance(assignments, Mapping) or set(assignments) != {"rule_based"}:
+            raise ValueError("control file has invalid account assignments")
+        selected = assignments["rule_based"]
+        if selected is not None and (not isinstance(selected, str) or not selected):
+            raise ValueError("rule_based account assignment must be a string or null")
         cls._validate_pair_profiles(state.get("pair_profiles"))
         strategies = state.get("strategies")
         if not isinstance(strategies, Mapping) or set(strategies) != set(STRATEGY_IDS):
@@ -286,7 +335,7 @@ class StrategyControlStore:
     def _migrate(self, state: Any) -> dict[str, Any]:
         if not isinstance(state, dict):
             raise ValueError("strategy control state must be an object")
-        if state.get("schema_version") in {1, 2, 3, 4, 5}:
+        if state.get("schema_version") in {1, 2, 3, 4, 5, 6}:
             migrated = deepcopy(state)
             previous_version = int(migrated["schema_version"])
             if previous_version <= 3:
@@ -306,6 +355,7 @@ class StrategyControlStore:
                     strategy["parameters"] = {}
             migrated["schema_version"] = CONTROL_SCHEMA_VERSION
             migrated.setdefault("practice_execution_enabled", False)
+            migrated.setdefault("account_assignments", {"rule_based": None})
             migrated.setdefault("pair_profiles", {})
             migrated["updated_at"] = _now()
             self._write(migrated)

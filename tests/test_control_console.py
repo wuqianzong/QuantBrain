@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 
 from quantbrain.brokers.oanda import OandaConfig
@@ -11,7 +11,7 @@ from quantbrain.services.control_console import (
     ConsoleApplication,
     PracticeStrategySupervisor,
     STATIC_DIR,
-    STATIC_DIR,
+    _account_state_path,
     _masked_account_id,
     _validate_loopback,
 )
@@ -64,6 +64,37 @@ class FakeBroker:
                 "unrealizedPL": "-2.10",
             },
         ]
+
+    def get_pending_orders(self):
+        return []
+
+
+class MultiAccountFakeBroker(FakeBroker):
+    def __init__(self, *, open_trades=None) -> None:
+        super().__init__(True)
+        self._open_trades = list(open_trades or [])
+
+    def get_authorized_accounts(self):
+        return [
+            {"id": "001-999-1234567-001"},
+            {"id": "001-999-1234567-002"},
+        ]
+
+    def get_account_summary(self):
+        suffix = self.config.account_id.rsplit("-", 1)[-1]
+        return {
+            "alias": "Primary SGD" if suffix == "001" else "QuantBrain-Demo-USD-v20",
+            "currency": "SGD" if suffix == "001" else "USD",
+            "balance": "100000.00",
+            "NAV": "100000.00",
+            "unrealizedPL": "0.00",
+            "openTradeCount": len(self._open_trades),
+            "pendingOrderCount": 0,
+            "hedgingEnabled": False,
+        }
+
+    def get_open_trades(self):
+        return list(self._open_trades)
 
 
 class ControlConsoleTests(unittest.TestCase):
@@ -146,6 +177,53 @@ class ControlConsoleTests(unittest.TestCase):
     def test_account_mask_never_returns_long_identifier(self) -> None:
         self.assertEqual(_masked_account_id("123456789"), "••••6789")
 
+    def test_subaccount_state_path_is_isolated(self) -> None:
+        base = Path("logs/oanda_rule_based_state.json")
+        self.assertEqual(_account_state_path(base, "primary", "primary"), base)
+        self.assertNotEqual(_account_state_path(base, "sub-002", "primary"), base)
+
+    def test_switching_rule_account_is_persistent_safe_and_isolated(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = MultiAccountFakeBroker()
+            store = StrategyControlStore(Path(directory) / "control.json")
+            settings = RuleBasedOandaSettings(
+                state_path=Path(directory) / "rule.json"
+            )
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                store,
+                settings,
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            store.set_practice_execution(True)
+            broker.config = replace(broker.config, allow_order_submission=True)
+            state = supervisor.set_rule_account("001-999-1234567-002")
+
+        self.assertEqual(broker.config.account_id, "001-999-1234567-002")
+        self.assertFalse(broker.config.allow_order_submission)
+        self.assertFalse(state["practice_execution_enabled"])
+        self.assertEqual(
+            state["account_assignments"]["rule_based"],
+            "001-999-1234567-002",
+        )
+        self.assertNotEqual(supervisor._rule_trader.settings.state_path, settings.state_path)
+
+    def test_switching_rule_account_is_blocked_while_current_account_has_trades(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = MultiAccountFakeBroker(open_trades=[{"id": "11"}])
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            with self.assertRaisesRegex(ValueError, "close all trades"):
+                supervisor.set_rule_account("001-999-1234567-002")
+
+        self.assertEqual(broker.config.account_id, "001-999-1234567-001")
+
     def test_strategy_switches_save_immediately_and_run_does_not_enable(self) -> None:
         source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn("addEventListener('change'", source)
@@ -155,6 +233,8 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertIn("P1/P2 Markets", source)
         self.assertIn("renderRulePairs", source)
         self.assertIn("Strategy Settings", source)
+        self.assertIn("P1/P2 OANDA account", source)
+        self.assertIn("/api/accounts/rule_based", source)
         self.assertIn("open-settings", source)
         self.assertIn(">Strategies</button>", source)
         self.assertIn("settingsDialog.showModal()", source)

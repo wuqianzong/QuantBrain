@@ -51,6 +51,19 @@ class StrategyControlStoreTests(unittest.TestCase):
         self.assertEqual(audit[-1]["control"], "practice_execution_enabled")
         self.assertTrue(audit[-1]["after"])
 
+    def test_rule_account_assignment_persists_and_disables_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = StrategyControlStore(Path(directory) / "control.json")
+            store.configure_account_assignments("practice-001")
+            store.set_practice_execution(True)
+            changed = store.set_rule_account("practice-002")
+            audit = [json.loads(line) for line in store.audit_path.read_text().splitlines()]
+        self.assertEqual(
+            changed["account_assignments"]["rule_based"], "practice-002"
+        )
+        self.assertFalse(changed["practice_execution_enabled"])
+        self.assertEqual(audit[-1]["control"], "rule_based_account")
+
     def test_v1_migration_preserves_strategy_switches_and_defaults_execution_off(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "control.json"
@@ -67,7 +80,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             }
             path.write_text(json.dumps(legacy), encoding="utf-8")
             migrated = StrategyControlStore(path).load()
-        self.assertEqual(migrated["schema_version"], 6)
+        self.assertEqual(migrated["schema_version"], 7)
         self.assertTrue(migrated["strategies"]["profile_1"]["enabled"])
         self.assertTrue(migrated["strategies"]["profile_2"]["enabled"])
         self.assertFalse(migrated["practice_execution_enabled"])
@@ -122,7 +135,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             migrated = StrategyControlStore(path).load()
 
         parameters = migrated["pair_profiles"]["USD_JPY"]["profile_1"]["parameters"]
-        self.assertEqual(migrated["schema_version"], 6)
+        self.assertEqual(migrated["schema_version"], 7)
         self.assertAlmostEqual(parameters["units"], 1000.0)
         self.assertEqual(parameters["exit_threshold_scale"], 0.75)
 

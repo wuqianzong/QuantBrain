@@ -408,6 +408,17 @@ class OandaBroker(BrokerAdapter):
             raise BrokerError("OANDA pricing context is missing home conversions")
         return response
 
+    def get_authorized_accounts(self) -> list[Mapping[str, Any]]:
+        """Return v20 accounts visible to the current personal access token."""
+
+        response = self._request("GET", "/accounts")
+        accounts = response.get("accounts")
+        if not isinstance(accounts, list) or any(
+            not isinstance(item, Mapping) or not item.get("id") for item in accounts
+        ):
+            raise BrokerError("OANDA authorized-account response is invalid")
+        return list(accounts)
+
     def get_account_summary(self) -> Mapping[str, Any]:
         response = self._request(
             "GET",

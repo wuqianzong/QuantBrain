@@ -54,6 +54,22 @@ parameters. The JSON pair registry supplies defaults when a pair is first
 added; subsequent console edits are stored in `logs/strategy_control.json` and
 its audit journal.
 
+P1 and P2 share one assigned OANDA v20 account because they also share the
+one-position-per-pair portfolio worker. Select the account in **Settings →
+Strategy Settings → P1/P2 OANDA account**. The selector discovers every
+practice subaccount authorized by the current API token and shows its alias,
+home currency, masked ID, and netting or hedging mode. Account assignment is
+persisted in the audited control record.
+
+An account change is accepted only when the current account has no open trades
+or pending orders. The console turns practice execution off after a successful
+change, so the operator must review the new account before allowing orders.
+Strategy runtime state is namespaced by account; the primary account retains
+the legacy state filename and every subaccount receives a deterministic suffix.
+This prevents crossover history and trade-management state from one account
+being reused on another. Pair parameters remain shared: account assignment
+changes execution and account currency, not the calibrated pair preset.
+
 Pair/profile configuration is the sole source for order units and exit
 threshold scale. The portfolio-wide P1/P2 controls only enable or disable new
 entries. `QB_RULE_UNITS` and `QB_RULE_EXIT_THRESHOLD_SCALE` remain fallback

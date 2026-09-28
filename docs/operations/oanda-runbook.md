@@ -66,6 +66,9 @@ does not issue API requests.
 
 The available controls are:
 
+- P1/P2 OANDA account: choose the authorized practice account used by the
+  shared rule worker. The menu shows each subaccount's alias, home currency,
+  masked ID, and availability.
 - Profile 1 and Profile 2: portfolio-wide switches enable or disable new
   entries; each pair/profile independently sets exact order units and exit
   threshold scale.
@@ -86,6 +89,20 @@ Controls persist in `logs/strategy_control.json`. Every change is appended to
 `logs/strategy_control.audit.jsonl`. Neither file contains credentials. The
 first start defaults every entry strategy to off, so review the displayed
 account before enabling one.
+
+Changing the P1/P2 account requires the currently assigned account to have no
+open trades and no pending orders. A successful change automatically disables
+practice execution and selects an account-specific strategy state file. This
+keeps exit state, MACD crossover history, and frequency controls isolated
+between subaccounts. P1 and P2 cannot be assigned to different accounts because
+their combined portfolio contract enforces one managed position per pair.
+
+OANDA calls the REST account model **v20**. If a newly created subaccount is
+listed but marked unavailable, the current personal access token cannot read
+its account summary. Generate a new practice token in OANDA after creating the
+subaccount, replace `OANDA_API_TOKEN` in `.env`, and restart the console. Never
+paste or commit the token. Confirm that the new account appears as connected
+before selecting it or enabling practice orders.
 
 The console starts with practice execution off and controls it through the
 audited **Allow practice orders** switch. `QB_ENABLE_ORDER_SUBMISSION` still

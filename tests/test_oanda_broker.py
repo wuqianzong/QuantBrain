@@ -16,6 +16,8 @@ class FakeTransport:
         self.calls.append(
             {"method": method, "url": url, "headers": headers, "body": body, "timeout": timeout}
         )
+        if url.endswith("/accounts"):
+            return {"accounts": [{"id": "practice-001", "tags": []}]}
         if "/candles" in url:
             return {
                 "candles": [
@@ -68,6 +70,12 @@ def intent(side: OrderSide = OrderSide.BUY) -> OrderIntent:
 
 
 class OandaBrokerTests(unittest.TestCase):
+    def test_lists_accounts_authorized_by_token(self) -> None:
+        broker = OandaBroker(OandaConfig("account", "secret"), FakeTransport())
+        self.assertEqual(
+            broker.get_authorized_accounts()[0]["id"], "practice-001"
+        )
+
     def test_reads_bid_candles_from_practice_endpoint(self) -> None:
         transport = FakeTransport()
         broker = OandaBroker(OandaConfig("account", "secret"), transport)
