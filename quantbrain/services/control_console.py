@@ -124,7 +124,7 @@ class PracticeStrategySupervisor:
                     "enabled": profile in configured_profiles,
                     "parameters": {
                         "units": pair.units_for_profile(profile),
-                        "risk_multiplier": pair.risk_for_profile(profile),
+                        "exit_threshold_scale": pair.exit_scale_for_profile(profile),
                         "entries": asdict(pair.entries),
                         "exits": asdict(pair.exits),
                     },
@@ -307,8 +307,8 @@ class PracticeStrategySupervisor:
                         "active_profiles": list(trader.settings.enabled_profiles),
                         "profile_1_units": trader.settings.units_for_profile(1),
                         "profile_2_units": trader.settings.units_for_profile(2),
-                        "profile_1_risk_multiplier": trader.settings.risk_for_profile(1),
-                        "profile_2_risk_multiplier": trader.settings.risk_for_profile(2),
+                        "profile_1_exit_threshold_scale": trader.settings.exit_scale_for_profile(1),
+                        "profile_2_exit_threshold_scale": trader.settings.exit_scale_for_profile(2),
                         "profiles": pair_profiles[instrument],
                     }
                     for instrument, trader in self._rule_trader.traders.items()
@@ -324,8 +324,8 @@ class PracticeStrategySupervisor:
                     "active_profiles": list(settings.enabled_profiles),
                     "profile_1_units": settings.units_for_profile(1),
                     "profile_2_units": settings.units_for_profile(2),
-                    "profile_1_risk_multiplier": settings.risk_for_profile(1),
-                    "profile_2_risk_multiplier": settings.risk_for_profile(2),
+                    "profile_1_exit_threshold_scale": settings.exit_scale_for_profile(1),
+                    "profile_2_exit_threshold_scale": settings.exit_scale_for_profile(2),
                     "profiles": pair_profiles[settings.instrument],
                 }
             ],
@@ -357,8 +357,8 @@ class PracticeStrategySupervisor:
                         enabled,
                         float(p1["units"]),
                         float(p2["units"]),
-                        float(p1["risk_multiplier"]),
-                        float(p2["risk_multiplier"]),
+                        float(p1["exit_threshold_scale"]),
+                        float(p2["exit_threshold_scale"]),
                     )
                 else:
                     instrument = self._rule_trader.settings.instrument
@@ -382,12 +382,12 @@ class PracticeStrategySupervisor:
                         float(profiles["profile_2"]["parameters"]["units"])
                         * float(p2["units"])
                         / self._base_rule_settings.units_for_profile(2),
-                        float(profiles["profile_1"]["parameters"]["risk_multiplier"])
-                        * float(p1["risk_multiplier"])
-                        / self._base_rule_settings.risk_for_profile(1),
-                        float(profiles["profile_2"]["parameters"]["risk_multiplier"])
-                        * float(p2["risk_multiplier"])
-                        / self._base_rule_settings.risk_for_profile(2),
+                        float(profiles["profile_1"]["parameters"]["exit_threshold_scale"])
+                        * float(p1["exit_threshold_scale"])
+                        / self._base_rule_settings.exit_scale_for_profile(1),
+                        float(profiles["profile_2"]["parameters"]["exit_threshold_scale"])
+                        * float(p2["exit_threshold_scale"])
+                        / self._base_rule_settings.exit_scale_for_profile(2),
                     )
                 self._run_worker("rule_based", self._rule_trader.run_once)
                 next_rule = time.monotonic() + self._base_rule_settings.poll_seconds
@@ -803,7 +803,12 @@ def build_application() -> ConsoleApplication:
     rule_settings = RuleBasedOandaSettings(
         instrument=os.getenv("QB_RULE_INSTRUMENT", "EUR_USD").strip(),
         units=float(os.getenv("QB_RULE_UNITS", "1000")),
-        risk_multiplier=float(os.getenv("QB_RULE_RISK_MULTIPLIER", "1")),
+        exit_threshold_scale=float(
+            os.getenv(
+                "QB_RULE_EXIT_THRESHOLD_SCALE",
+                os.getenv("QB_RULE_RISK_MULTIPLIER", "1"),
+            )
+        ),
         candle_count=int(os.getenv("QB_RULE_CANDLE_COUNT", "1500")),
         candle_price=os.getenv("QB_RULE_CANDLE_PRICE", "B").strip().upper(),
         poll_seconds=float(os.getenv("QB_RULE_POLL_SECONDS", "60")),

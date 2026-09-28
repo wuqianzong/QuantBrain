@@ -68,7 +68,7 @@ TRENDING_LABELS = {"Momentum ATR S1", "Momentum ATR S2", "Mmt1", "Mmt2"}
 def _uptrend_trending_decision(position: ManagedPosition, context: ExitFamilyContext) -> Any:
     """Reproduces UptrendExitFamily's Momentum ATR S1/S2 stop/target formula verbatim."""
     trend = context.trend
-    risk = context.risk_multiplier
+    risk = context.threshold_scale
     profit = position.profit_account_currency
     atr_now = _value(trend, "atr", -1)
     atr_previous = _value(trend, "atr", -2)
@@ -85,7 +85,7 @@ def _uptrend_trending_decision(position: ManagedPosition, context: ExitFamilyCon
 def _downtrend_trending_decision(position: ManagedPosition, context: ExitFamilyContext) -> Any:
     """Reproduces DowntrendExitFamily's Mmt1/Mmt2 stop/target formula verbatim."""
     trend = context.trend
-    risk = context.risk_multiplier
+    risk = context.threshold_scale
     profit = position.profit_account_currency
     bars = position.h4_bars_open
     atr_now = _value(trend, "atr", -1)

@@ -88,9 +88,7 @@
       },
       "instrument": "EUR_USD",
       "macd_shift": 1,
-      "profile_1_risk_multiplier": 1.0,
       "profile_1_units": 1000.0,
-      "profile_2_risk_multiplier": 1.0,
       "profile_2_units": 1000.0,
       "snapshots": {
         "adx_period": 14,
@@ -132,7 +130,9 @@
           ]
         ]
       },
-      "trade_macd_lookback": 3
+      "trade_macd_lookback": 3,
+      "profile_1_exit_threshold_scale": 1.0,
+      "profile_2_exit_threshold_scale": 1.0
     },
     {
       "candle_count": 1500,
@@ -221,9 +221,7 @@
       },
       "instrument": "USD_JPY",
       "macd_shift": 1,
-      "profile_1_risk_multiplier": 0.75,
-      "profile_1_units": 1333.3333333333333,
-      "profile_2_risk_multiplier": 1.0,
+      "profile_1_units": 1000.0,
       "profile_2_units": 1000.0,
       "snapshots": {
         "adx_period": 14,
@@ -265,8 +263,10 @@
           ]
         ]
       },
-      "trade_macd_lookback": 3
+      "trade_macd_lookback": 3,
+      "profile_1_exit_threshold_scale": 0.75,
+      "profile_2_exit_threshold_scale": 1.0
     }
   ],
-  "schema_version": 1
+  "schema_version": 2
 }

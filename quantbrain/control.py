@@ -21,7 +21,7 @@ from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
-CONTROL_SCHEMA_VERSION = 3
+CONTROL_SCHEMA_VERSION = 4
 STRATEGY_IDS = ("profile_1", "profile_2", "profile_5_h3_shadow")
 
 
@@ -41,11 +41,11 @@ def default_control_state() -> dict[str, Any]:
         "strategies": {
             "profile_1": {
                 "enabled": False,
-                "parameters": {"units": 1000.0, "risk_multiplier": 1.0},
+                "parameters": {"units": 1000.0, "exit_threshold_scale": 1.0},
             },
             "profile_2": {
                 "enabled": False,
-                "parameters": {"units": 1000.0, "risk_multiplier": 1.0},
+                "parameters": {"units": 1000.0, "exit_threshold_scale": 1.0},
             },
             "profile_5_h3_shadow": {
                 "enabled": False,
@@ -211,14 +211,14 @@ class StrategyControlStore:
                 if not isinstance(supplied, Mapping):
                     raise ValueError("parameters must be an object")
                 unknown_parameters = set(supplied) - {
-                    "units", "risk_multiplier", "entries", "exits"
+                    "units", "exit_threshold_scale", "entries", "exits"
                 }
                 if unknown_parameters:
                     raise ValueError(
                         "unsupported pair parameters: "
                         + ", ".join(sorted(unknown_parameters))
                     )
-                for name in ("units", "risk_multiplier"):
+                for name in ("units", "exit_threshold_scale"):
                     if name in supplied:
                         candidate["parameters"][name] = supplied[name]
                 for group in ("entries", "exits"):
@@ -286,9 +286,19 @@ class StrategyControlStore:
     def _migrate(self, state: Any) -> dict[str, Any]:
         if not isinstance(state, dict):
             raise ValueError("strategy control state must be an object")
-        if state.get("schema_version") in {1, 2}:
+        if state.get("schema_version") in {1, 2, 3}:
             migrated = deepcopy(state)
             previous_version = int(migrated["schema_version"])
+            for strategy_id in ("profile_1", "profile_2"):
+                parameters = (
+                    migrated.get("strategies", {})
+                    .get(strategy_id, {})
+                    .get("parameters", {})
+                )
+                self._split_legacy_multiplier(parameters)
+            for profiles in migrated.get("pair_profiles", {}).values():
+                for profile in profiles.values():
+                    self._split_legacy_multiplier(profile.get("parameters", {}))
             migrated["schema_version"] = CONTROL_SCHEMA_VERSION
             migrated.setdefault("practice_execution_enabled", False)
             migrated.setdefault("pair_profiles", {})
@@ -307,6 +317,16 @@ class StrategyControlStore:
             )
             return migrated
         return state
+
+    @staticmethod
+    def _split_legacy_multiplier(parameters: Any) -> None:
+        """Preserve old submitted units while separating exit calibration."""
+
+        if not isinstance(parameters, dict) or "risk_multiplier" not in parameters:
+            return
+        multiplier = float(parameters.pop("risk_multiplier"))
+        parameters["units"] = float(parameters.get("units", 1000.0)) * multiplier
+        parameters["exit_threshold_scale"] = multiplier
 
     @classmethod
     def _validate_pair_profiles(cls, value: Any) -> None:
@@ -330,11 +350,13 @@ class StrategyControlStore:
             raise ValueError("enabled must be true or false")
         parameters = value["parameters"]
         if not isinstance(parameters, Mapping) or set(parameters) != {
-            "units", "risk_multiplier", "entries", "exits"
+            "units", "exit_threshold_scale", "entries", "exits"
         }:
             raise ValueError("invalid pair-profile parameters")
         cls._number(parameters["units"], "units", 1.0, 1_000_000.0)
-        cls._number(parameters["risk_multiplier"], "risk_multiplier", 0.1, 3.0)
+        cls._number(
+            parameters["exit_threshold_scale"], "exit_threshold_scale", 0.1, 3.0
+        )
         entries = parameters["entries"]
         exits = parameters["exits"]
         if not isinstance(entries, Mapping) or set(entries) != {
@@ -367,7 +389,7 @@ class StrategyControlStore:
         if not isinstance(parameters, Mapping):
             raise ValueError("parameters must be an object")
         expected = (
-            {"units", "risk_multiplier"}
+            {"units", "exit_threshold_scale"}
             if strategy_id in {"profile_1", "profile_2"}
             else {"poll_seconds"}
         )
@@ -375,6 +397,8 @@ class StrategyControlStore:
             raise ValueError(f"invalid parameters for {strategy_id}")
         if strategy_id in {"profile_1", "profile_2"}:
             cls._number(parameters["units"], "units", 1.0, 1_000_000.0)
-            cls._number(parameters["risk_multiplier"], "risk_multiplier", 0.1, 3.0)
+            cls._number(
+                parameters["exit_threshold_scale"], "exit_threshold_scale", 0.1, 3.0
+            )
         else:
             cls._number(parameters["poll_seconds"], "poll_seconds", 60.0, 3600.0)

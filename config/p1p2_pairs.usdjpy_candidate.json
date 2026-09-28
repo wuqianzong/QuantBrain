@@ -1,24 +1,25 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "pairs": [
     {
       "instrument": "EUR_USD",
-      "enabled_profiles": [1, 2],
+      "enabled_profiles": [
+        1,
+        2
+      ],
       "profile_1_units": 1000.0,
       "profile_2_units": 1000.0,
-      "profile_1_risk_multiplier": 1.0,
-      "profile_2_risk_multiplier": 1.0,
       "entries": {},
       "exits": {},
-      "snapshots": {}
+      "snapshots": {},
+      "profile_1_exit_threshold_scale": 1.0,
+      "profile_2_exit_threshold_scale": 1.0
     },
     {
       "instrument": "USD_JPY",
       "enabled_profiles": [],
-      "profile_1_units": 1333.3333333333,
+      "profile_1_units": 1000.0,
       "profile_2_units": 1000.0,
-      "profile_1_risk_multiplier": 0.75,
-      "profile_2_risk_multiplier": 1.0,
       "entries": {
         "profile1_target_price_distance": 7.1345177665,
         "profile1_minimum_stop_distance": 0.428071066,
@@ -27,7 +28,9 @@
       "exits": {
         "profile1_initial_target_price_distance": 7.1345177665
       },
-      "snapshots": {}
+      "snapshots": {},
+      "profile_1_exit_threshold_scale": 0.75,
+      "profile_2_exit_threshold_scale": 1.0
     }
   ]
 }

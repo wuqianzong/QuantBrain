@@ -46,8 +46,8 @@ Sensitivity grades:
 | pip size | inferred outside P1/P2; EUR/USD research assumes `0.0001` | price/pip | PAIR | Critical | Read broker `pipLocation`; never infer JPY rules from decimal count |
 | display precision | broker metadata | decimals | PAIR | Critical | Keep broker-derived |
 | tick/lot/unit precision and minimum | broker metadata, but active P1/P2 sizing uses fixed units | units | PAIR | Critical | Validate before order creation |
-| `units`, P1/P2 override | `1000`, optional per profile | base units | PAIR_PROFILE | Critical | Replace fixed units with stop-risk sizing or explicitly calibrate per pair |
-| `risk_multiplier`, P1/P2 override | `1.0`; also multiplies units | USD-like exit threshold and size multiplier | PAIR_PROFILE | Critical | Split into `position_risk` and `exit_profit_scale`; current dual use is unsafe |
+| `units`, P1/P2 override | `1000`, optional per profile; submitted directly | base units | PAIR_PROFILE | Critical | Replace fixed units with stop-risk sizing or explicitly calibrate per pair |
+| `exit_threshold_scale`, P1/P2 override | `1.0`; independent of order size | account-currency exit threshold scale | PAIR_PROFILE | Critical | Calibrate per pair/account currency without changing exposure |
 | quote/home conversion | live OANDA conversion | conversion factor | PAIR | Critical | Required for comparable P&L and risk |
 | spread/slippage policy | live bid/ask; no strategy spread cap | pips/ATR | PAIR | High | Add pair/session spread admission and stressed fills |
 | financing/carry | excluded from P1/P2 decisions | annual rate / charge day | PAIR_SIDE | High for long holds | Include in backtests and net performance |
@@ -64,13 +64,12 @@ Sensitivity grades:
 margin, unit precision, broker limits, and a slippage buffer. The active P1/P2 order
 path does not call it. That is the natural sizing foundation for multi-currency.
 
-For a newly opened production trade, `risk_multiplier` multiplies both submitted
-units and exit profit thresholds. Those effects mostly cancel in price/pip space,
-so it changes economic exposure more than exit timing. Changing it while a trade is
-already open changes the threshold without resizing that trade. P2 has an additional
-legacy mismatch: its peak is stored as `profit / risk_multiplier`, while its discount
-formula compares that normalized peak with raw profit. The parameter therefore is
-neither a clean risk control nor a clean pair calibration control.
+For a newly opened production trade, `units` is now the exact submitted size.
+`exit_threshold_scale` changes only the account-currency profit thresholds used by
+the exit family. Changing the scale while a trade is open changes its exit thresholds
+without resizing the trade. P2 retains a legacy mismatch: its peak is stored as
+`profit / exit_threshold_scale`, while its discount formula compares that normalized
+peak with raw profit. Treat that formula as a separate research target.
 
 ## 2. Timeframe, sampling, and state-machine parameters
 
@@ -237,7 +236,7 @@ constant; repeated Boolean indicator relations are summarized after it.
 
 | Parameter | Values/default | Owner | Sensitivity | Function |
 |---|---|---|---|---|
-| exit evaluation activation | reason exists OR profit >= 3×`risk_multiplier` OR profit <= 0 | PAIR_PROFILE | **Critical** | Decides whether exit engine acts |
+| exit evaluation activation | reason exists OR profit >= 3×`exit_threshold_scale` OR profit <= 0 | PAIR_PROFILE | **Critical** | Decides whether exit engine acts |
 | trigger profit floors | 2×, 4×, 10× | PAIR_PROFILE | **Critical** | Divergence/reversal triggers |
 | momentum/runner profit caps | 4×, 5×, 10×, 15×, 20× | PAIR_PROFILE | **Critical** | Branch selection |
 | TBW profit floor | max(abs(TBW)/3 × risk, 4×risk) | LEGACY/PAIR_PROFILE | Critical if TBW restored | Currently resolves to 4× |
@@ -366,7 +365,8 @@ freedom than the trade counts can support.
 
 The repository already tested a simple pair volatility scale
 `median H4 ATR(pair) / median H4 ATR(EUR/USD)` on 2020–2025 data. It scaled
-P1/P2 raw targets, the P1 stop floor, and `risk_multiplier`.
+P1/P2 raw targets, the P1 stop floor, and the legacy coupled
+`risk_multiplier` (represented by `exit_threshold_scale` after the sizing split).
 
 | Pair | Scale | Unscaled trades / PF / net R / t | Scaled trades / PF / net R / t |
 |---|---:|---|---|

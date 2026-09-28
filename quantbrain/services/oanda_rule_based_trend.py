@@ -72,7 +72,7 @@ class RuleBasedBroker(Protocol):
 class RuleBasedOandaSettings:
     instrument: str = "EUR_USD"
     units: float = 1000.0
-    risk_multiplier: float = 1.0
+    exit_threshold_scale: float = 1.0
     candle_count: int = 1500
     candle_price: str = "B"
     poll_seconds: float = 60.0
@@ -80,13 +80,13 @@ class RuleBasedOandaSettings:
     enabled_profiles: tuple[int, ...] = (1, 2)
     profile_1_units: float | None = None
     profile_2_units: float | None = None
-    profile_1_risk_multiplier: float | None = None
-    profile_2_risk_multiplier: float | None = None
+    profile_1_exit_threshold_scale: float | None = None
+    profile_2_exit_threshold_scale: float | None = None
     namespace_instrument_client_ids: bool = False
 
     def __post_init__(self) -> None:
-        if not self.instrument or self.units <= 0 or self.risk_multiplier <= 0:
-            raise ValueError("instrument, units, and risk multiplier must be positive")
+        if not self.instrument or self.units <= 0 or self.exit_threshold_scale <= 0:
+            raise ValueError("instrument, units, and exit threshold scale must be positive")
         if self.candle_count < 260 or self.candle_count > 5000:
             raise ValueError("candle_count must be between 260 and 5000")
         if self.candle_price not in {"M", "B", "A"}:
@@ -104,8 +104,8 @@ class RuleBasedOandaSettings:
             if value is not None and value <= 0:
                 raise ValueError(f"{name} must be positive")
         for name, value in (
-            ("profile_1_risk_multiplier", self.profile_1_risk_multiplier),
-            ("profile_2_risk_multiplier", self.profile_2_risk_multiplier),
+            ("profile_1_exit_threshold_scale", self.profile_1_exit_threshold_scale),
+            ("profile_2_exit_threshold_scale", self.profile_2_exit_threshold_scale),
         ):
             if value is not None and value <= 0:
                 raise ValueError(f"{name} must be positive")
@@ -114,13 +114,13 @@ class RuleBasedOandaSettings:
         override = self.profile_1_units if profile == 1 else self.profile_2_units
         return float(self.units if override is None else override)
 
-    def risk_for_profile(self, profile: int) -> float:
+    def exit_scale_for_profile(self, profile: int) -> float:
         override = (
-            self.profile_1_risk_multiplier
+            self.profile_1_exit_threshold_scale
             if profile == 1
-            else self.profile_2_risk_multiplier
+            else self.profile_2_exit_threshold_scale
         )
-        return float(self.risk_multiplier if override is None else override)
+        return float(self.exit_threshold_scale if override is None else override)
 
 
 class RuleBasedStateStore:
@@ -161,8 +161,8 @@ class OandaRuleBasedTrendTrader:
             enabled_profiles=self.settings.enabled_profiles,
             profile_1_units=self.settings.units_for_profile(1),
             profile_2_units=self.settings.units_for_profile(2),
-            profile_1_risk_multiplier=self.settings.risk_for_profile(1),
-            profile_2_risk_multiplier=self.settings.risk_for_profile(2),
+            profile_1_exit_threshold_scale=self.settings.exit_scale_for_profile(1),
+            profile_2_exit_threshold_scale=self.settings.exit_scale_for_profile(2),
             candle_count=self.settings.candle_count,
             candle_price=self.settings.candle_price,
         )
@@ -203,8 +203,8 @@ class OandaRuleBasedTrendTrader:
         enabled_profiles: tuple[int, ...],
         profile_1_units: float,
         profile_2_units: float,
-        profile_1_risk_multiplier: float,
-        profile_2_risk_multiplier: float,
+        profile_1_exit_threshold_scale: float,
+        profile_2_exit_threshold_scale: float,
     ) -> None:
         """Apply the live console controls without rebuilding indicator state."""
         self.settings = replace(
@@ -212,8 +212,8 @@ class OandaRuleBasedTrendTrader:
             enabled_profiles=enabled_profiles,
             profile_1_units=profile_1_units,
             profile_2_units=profile_2_units,
-            profile_1_risk_multiplier=profile_1_risk_multiplier,
-            profile_2_risk_multiplier=profile_2_risk_multiplier,
+            profile_1_exit_threshold_scale=profile_1_exit_threshold_scale,
+            profile_2_exit_threshold_scale=profile_2_exit_threshold_scale,
         )
 
     def run_once(self) -> Mapping[str, Any]:
@@ -433,7 +433,7 @@ class OandaRuleBasedTrendTrader:
                 market["M15"],
                 market[market["scope"]],
                 market["H4"],
-                self.settings.risk_for_profile(profile),
+                self.settings.exit_scale_for_profile(profile),
                 config=self.exit_configs[profile],
             )
             if profile == 1:
@@ -521,10 +521,7 @@ class OandaRuleBasedTrendTrader:
             strategy_id=STRATEGY_TAGS[decision.profile],
             instrument=self.settings.instrument,
             side=decision.side,
-            units=(
-                self.settings.units_for_profile(decision.profile)
-                * self.settings.risk_for_profile(decision.profile)
-            ),
+            units=self.settings.units_for_profile(decision.profile),
             stop_loss=self._round_price(decision.stop_loss),
             take_profit=self._round_price(decision.take_profit),
             client_order_id=client_id,
@@ -641,7 +638,12 @@ def build_from_environment() -> Any:
     settings = RuleBasedOandaSettings(
         instrument=os.getenv("QB_RULE_INSTRUMENT", "EUR_USD").strip(),
         units=float(os.getenv("QB_RULE_UNITS", "1000")),
-        risk_multiplier=float(os.getenv("QB_RULE_RISK_MULTIPLIER", "1")),
+        exit_threshold_scale=float(
+            os.getenv(
+                "QB_RULE_EXIT_THRESHOLD_SCALE",
+                os.getenv("QB_RULE_RISK_MULTIPLIER", "1"),
+            )
+        ),
         candle_count=int(os.getenv("QB_RULE_CANDLE_COUNT", "1500")),
         candle_price=os.getenv("QB_RULE_CANDLE_PRICE", "B").strip().upper(),
         poll_seconds=float(os.getenv("QB_RULE_POLL_SECONDS", "60")),

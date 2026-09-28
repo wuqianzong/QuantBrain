@@ -22,9 +22,9 @@ LOGGER = logging.getLogger("quantbrain.oanda_multi_currency_trend")
 class OandaMultiCurrencyTrendTrader:
     """Run one isolated P1/P2 engine per configured instrument.
 
-    The console's units and risk values act as portfolio-wide scaling controls.
+    The console's units and exit-threshold values act as portfolio-wide controls.
     A value equal to the base runtime setting leaves each pair's configured
-    units and risk multiplier unchanged.
+    units and exit threshold scale unchanged.
     """
 
     def __init__(
@@ -40,16 +40,16 @@ class OandaMultiCurrencyTrendTrader:
             1: settings.units_for_profile(1),
             2: settings.units_for_profile(2),
         }
-        self._base_risk = {
-            1: settings.risk_for_profile(1),
-            2: settings.risk_for_profile(2),
+        self._base_exit_scale = {
+            1: settings.exit_scale_for_profile(1),
+            2: settings.exit_scale_for_profile(2),
         }
         self.pair_profile_controls: dict[str, dict[int, dict[str, Any]]] = {
             pair.instrument: {
                 profile: {
                     "enabled": profile in pair.enabled_profiles,
                     "units": pair.units_for_profile(profile),
-                    "risk_multiplier": pair.risk_for_profile(profile),
+                    "exit_threshold_scale": pair.exit_scale_for_profile(profile),
                     "entries": asdict(pair.entries),
                     "exits": asdict(pair.exits),
                 }
@@ -72,8 +72,8 @@ class OandaMultiCurrencyTrendTrader:
                 ),
                 profile_1_units=pair.profile_1_units,
                 profile_2_units=pair.profile_2_units,
-                profile_1_risk_multiplier=pair.profile_1_risk_multiplier,
-                profile_2_risk_multiplier=pair.profile_2_risk_multiplier,
+                profile_1_exit_threshold_scale=pair.profile_1_exit_threshold_scale,
+                profile_2_exit_threshold_scale=pair.profile_2_exit_threshold_scale,
                 namespace_instrument_client_ids=True,
             )
             self.traders[pair.instrument] = OandaRuleBasedTrendTrader(
@@ -85,12 +85,12 @@ class OandaMultiCurrencyTrendTrader:
         enabled_profiles: tuple[int, ...],
         profile_1_units: float,
         profile_2_units: float,
-        profile_1_risk_multiplier: float,
-        profile_2_risk_multiplier: float,
+        profile_1_exit_threshold_scale: float,
+        profile_2_exit_threshold_scale: float,
     ) -> None:
         controls = {
-            1: (profile_1_units, profile_1_risk_multiplier),
-            2: (profile_2_units, profile_2_risk_multiplier),
+            1: (profile_1_units, profile_1_exit_threshold_scale),
+            2: (profile_2_units, profile_2_exit_threshold_scale),
         }
         for instrument, trader in self.traders.items():
             pair_controls = self.pair_profile_controls[instrument]
@@ -102,8 +102,12 @@ class OandaMultiCurrencyTrendTrader:
                 ),
                 pair_controls[1]["units"] * controls[1][0] / self._base_units[1],
                 pair_controls[2]["units"] * controls[2][0] / self._base_units[2],
-                pair_controls[1]["risk_multiplier"] * controls[1][1] / self._base_risk[1],
-                pair_controls[2]["risk_multiplier"] * controls[2][1] / self._base_risk[2],
+                pair_controls[1]["exit_threshold_scale"]
+                * controls[1][1]
+                / self._base_exit_scale[1],
+                pair_controls[2]["exit_threshold_scale"]
+                * controls[2][1]
+                / self._base_exit_scale[2],
             )
 
     def apply_pair_profile_controls(
@@ -121,7 +125,7 @@ class OandaMultiCurrencyTrendTrader:
                 self.pair_profile_controls[instrument][profile] = {
                     "enabled": bool(value["enabled"]),
                     "units": float(parameters["units"]),
-                    "risk_multiplier": float(parameters["risk_multiplier"]),
+                    "exit_threshold_scale": float(parameters["exit_threshold_scale"]),
                     "entries": dict(parameters["entries"]),
                     "exits": dict(parameters["exits"]),
                 }

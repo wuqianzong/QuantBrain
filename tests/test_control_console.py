@@ -158,6 +158,9 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertNotIn("Profile 5 H3", source)
         self.assertIn("`ENTRY ${config.enabled ? 'ON' : 'OFF'}`", source)
         self.assertIn("Exit engine checked", source)
+        self.assertIn("Exit threshold scale", source)
+        self.assertIn("exit_threshold_scale", source)
+        self.assertNotIn("Portfolio risk scale", source)
         self.assertNotIn("JSON.stringify({enabled:card.querySelector", source)
 
     def test_supervisor_activity_feed_summarizes_rule_outcome(self) -> None:

@@ -283,7 +283,7 @@ does not change the decision. Use `--expire-markets` for subsequent research.
 
 Also tested dimensionally consistent exit-profit normalization. The previous
 4.25-dollar reference risk was retained, but all management profit—including
-P2 peak tracking—was converted together, with `risk_multiplier=1`. This
+P2 peak tracking—was converted together, with `exit_threshold_scale=1`. This
 avoids mixing raw and normalized profit in P2's discount calculation. At
 1,000 economic units, the normalized versions produce:
 

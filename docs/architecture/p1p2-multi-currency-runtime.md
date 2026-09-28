@@ -49,13 +49,13 @@ The console also persists an audited control record for each pair/profile. Its
 pair switch controls new entries and pending entries only. Exit management is
 always active for existing managed positions, including when either the pair
 entry switch or the portfolio-wide profile switch is off. Each pair/profile has
-independent units, risk, entry parameters, and exit parameters. The JSON pair
+independent order units, exit-threshold scale, entry parameters, and exit parameters. The JSON pair
 registry supplies defaults when a pair is first added; subsequent console edits
 are stored in `logs/strategy_control.json` and its audit journal.
 
-Pair configuration owns the base units and risk multiplier. Console values act
+Pair configuration owns the order units and exit threshold scale. Console values act
 as portfolio-wide scales relative to the startup `QB_RULE_UNITS` and
-`QB_RULE_RISK_MULTIPLIER`. With the existing defaults of 1000 units and 1.0,
+`QB_RULE_EXIT_THRESHOLD_SCALE`. With the existing defaults of 1000 units and 1.0,
 the console defaults leave pair values unchanged. Setting P1 units to 2000
 doubles every pair's configured P1 units while preserving their ratios.
 
@@ -71,10 +71,10 @@ legacy preset.
 - `exits`: profit milestones and retention, H4 age thresholds, ATR stops and
   targets, fixed price targets, MACD price floor, RSI/ADX/DI thresholds, and
   IBB/TBW thresholds.
-- pair root: profile enablement, units, risk multiplier, candle source/count,
+- pair root: profile enablement, exact order units, exit threshold scale, candle source/count,
   and M5/M15 MACD crossover lookbacks and shift.
 
-The example GBP/USD row is disabled and demonstrates schema shape; it is not a
-validated profitable preset. New pair presets should be promoted only after the
+The example includes the validated USD/JPY P1 practice candidate. New pair presets
+should be promoted only after the
 walk-forward, cost, tail-retention, and portfolio tests described in the
 parameter inventory.

@@ -108,7 +108,7 @@ class ResearchExecutionTests(unittest.TestCase):
         engine=SimpleNamespace(mgmt=SimpleNamespace(initial_risk_usd=8.5))
         wrapper=RiskReference(Clock(Mock(),15,True),engine,True)
         p=ManagedPosition('x','EUR_USD',OrderSide.SELL,63834,1.1,1.09,8.5,1.2,1.,2)
-        ctx=SimpleNamespace(trade={'time':'2020-01-06T00:05:00Z'},risk_multiplier=1.)
+        ctx=SimpleNamespace(trade={'time':'2020-01-06T00:05:00Z'},threshold_scale=1.)
         _,track=wrapper.evaluate(p,ctx,SellProfitTrack())
         self.assertEqual(track.maximum_profit_units,4.25)
         _,track=wrapper.evaluate(replace(p,profit_account_currency=4.25),ctx,track)

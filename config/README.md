@@ -19,7 +19,7 @@ Current pair policy:
   disabled.
 - GBP/USD: absent from the registry.
 
-For USD/JPY P1, `profile_1_units=1333.3333333333` and
-`profile_1_risk_multiplier=0.75` produce 1,000 effective order units while
-preserving the tested 0.75 exit-profit threshold. See
+For USD/JPY P1, `profile_1_units=1000` is the submitted order size and
+`profile_1_exit_threshold_scale=0.75` independently preserves the tested
+exit-profit threshold calibration. See
 `docs/architecture/p1p2-usdjpy-parameter-study.md` for the validation record.

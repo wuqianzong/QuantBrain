@@ -30,7 +30,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             store.load()
             changed = store.update_strategy(
                 "profile_1",
-                {"enabled": True, "parameters": {"units": 2500, "risk_multiplier": 0.5}},
+                {"enabled": True, "parameters": {"units": 2500, "exit_threshold_scale": 0.5}},
             )
             loaded = store.load()
             audit = [json.loads(line) for line in store.audit_path.read_text().splitlines()]
@@ -60,17 +60,22 @@ class StrategyControlStoreTests(unittest.TestCase):
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:00Z",
                 "strategies": {
-                    "profile_1": {"enabled": True, "parameters": {"units": 1000.0, "risk_multiplier": 1.0}},
+                    "profile_1": {"enabled": True, "parameters": {"units": 1000.0, "risk_multiplier": 0.5}},
                     "profile_2": {"enabled": True, "parameters": {"units": 1000.0, "risk_multiplier": 1.0}},
                     "profile_5_h3_shadow": {"enabled": False, "parameters": {"poll_seconds": 300.0}},
                 },
             }
             path.write_text(json.dumps(legacy), encoding="utf-8")
             migrated = StrategyControlStore(path).load()
-        self.assertEqual(migrated["schema_version"], 3)
+        self.assertEqual(migrated["schema_version"], 4)
         self.assertTrue(migrated["strategies"]["profile_1"]["enabled"])
         self.assertTrue(migrated["strategies"]["profile_2"]["enabled"])
         self.assertFalse(migrated["practice_execution_enabled"])
+        self.assertEqual(migrated["strategies"]["profile_1"]["parameters"]["units"], 500.0)
+        self.assertEqual(
+            migrated["strategies"]["profile_1"]["parameters"]["exit_threshold_scale"],
+            0.5,
+        )
 
     def test_rejects_unknown_and_out_of_range_parameters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -79,7 +84,51 @@ class StrategyControlStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid parameters"):
                 store.update_strategy("profile_1", {"parameters": {"stop_atr": 9}})
             with self.assertRaisesRegex(ValueError, "between 0.1 and 3"):
-                store.update_strategy("profile_2", {"parameters": {"risk_multiplier": 4}})
+                store.update_strategy("profile_2", {"parameters": {"exit_threshold_scale": 4}})
+
+    def test_v3_pair_migration_splits_units_from_exit_scale(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "control.json"
+            profile = {
+                "enabled": True,
+                "parameters": {
+                    "units": 1333.3333333333333,
+                    "risk_multiplier": 0.75,
+                    "entries": asdict(RuleBasedTrendConfig()),
+                    "exits": asdict(RuleBasedExitConfig()),
+                },
+            }
+            legacy = {
+                "schema_version": 3,
+                "revision": 11,
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "practice_execution_enabled": True,
+                "pair_profiles": {
+                    "USD_JPY": {"profile_1": profile, "profile_2": profile}
+                },
+                "strategies": {
+                    "profile_1": {
+                        "enabled": True,
+                        "parameters": {"units": 1000.0, "risk_multiplier": 1.0},
+                    },
+                    "profile_2": {
+                        "enabled": True,
+                        "parameters": {"units": 1000.0, "risk_multiplier": 1.0},
+                    },
+                    "profile_5_h3_shadow": {
+                        "enabled": False,
+                        "parameters": {"poll_seconds": 300.0},
+                    },
+                },
+            }
+            path.write_text(json.dumps(legacy), encoding="utf-8")
+            migrated = StrategyControlStore(path).load()
+
+        parameters = migrated["pair_profiles"]["USD_JPY"]["profile_1"]["parameters"]
+        self.assertEqual(migrated["schema_version"], 4)
+        self.assertAlmostEqual(parameters["units"], 1000.0)
+        self.assertEqual(parameters["exit_threshold_scale"], 0.75)
 
     def test_unchanged_strategy_update_does_not_create_false_audit_event(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -96,7 +145,7 @@ class StrategyControlStoreTests(unittest.TestCase):
                 "enabled": True,
                 "parameters": {
                     "units": 1000.0,
-                    "risk_multiplier": 1.0,
+                    "exit_threshold_scale": 1.0,
                     "entries": asdict(RuleBasedTrendConfig()),
                     "exits": asdict(RuleBasedExitConfig()),
                 },

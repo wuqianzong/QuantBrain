@@ -261,7 +261,7 @@ def simulate(dataset: str, overlay: Overlay, units: float = 1000.0, slippage_pip
             if use_dynamic_exits and clock_ok:
                 exit_context = ExitFamilyContext(
                     snapshots["M5"], snapshots["M15"], snapshots[scope_name], snapshots["H4"],
-                    risk_multiplier=(position.initial_risk_usd / overlay.r_threshold_scale) if overlay.r_threshold_scale else 1.0,
+                    threshold_scale=(position.initial_risk_usd / overlay.r_threshold_scale) if overlay.r_threshold_scale else 1.0,
                     mql_integer_bar_division=overlay.mql_integer_bar_division,
                 )
                 managed = ManagedPosition(str(len(results) + 1), instrument, position.side, 73834 if position.profile == 1 else 63834,

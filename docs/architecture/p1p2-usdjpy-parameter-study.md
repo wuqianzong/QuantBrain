@@ -99,8 +99,8 @@ the current defaults.
 {
   "instrument": "USD_JPY",
   "enabled_profiles": [1],
-  "profile_1_units": 1333.3333333333,
-  "profile_1_risk_multiplier": 0.75,
+  "profile_1_units": 1000.0,
+  "profile_1_exit_threshold_scale": 0.75,
   "entries": {
     "profile1_target_price_distance": 7.1345177665,
     "profile1_minimum_stop_distance": 0.4280710660,
@@ -112,11 +112,9 @@ the current defaults.
 }
 ```
 
-The runtime currently multiplies base units by `risk_multiplier` and also
-passes the same multiplier into the exit family. Base units of 1333.3333 and
-a multiplier of 0.75 therefore preserve the tested 1,000 effective units
-while reproducing the tested 0.75 exit threshold. A future cleanup should
-split order-size scaling from the exit threshold parameter.
+Order units and exit calibration are independent. `profile_1_units=1000`
+submits exactly 1,000 units, while `profile_1_exit_threshold_scale=0.75`
+applies the selected 0.75 scale only to the exit engine.
 
 Price-scale sensitivity was flat between scale factors 100 and 200 in the
 discovery window because the adaptive exit family closed the trades before
@@ -131,7 +129,7 @@ python -m research.oanda_rule_based.download_oos usdjpy
 python -m research.oanda_rule_based.usdjpy_parameter_search
 python -m research.oanda_rule_based.usdjpy_parameter_search \
   --name final_exit_risk_075_full --profiles 1 \
-  --exit-risk-multiplier 0.75 --end 2026-09-05
+  --exit-threshold-scale 0.75 --end 2026-09-05
 ```
 
 Machine-readable results are in

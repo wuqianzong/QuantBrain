@@ -13,7 +13,7 @@ from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
-PAIR_CONFIG_SCHEMA_VERSION = 1
+PAIR_CONFIG_SCHEMA_VERSION = 2
 _INSTRUMENT = re.compile(r"^[A-Z0-9]+_[A-Z0-9]+$")
 T = TypeVar("T")
 
@@ -40,8 +40,8 @@ class RuleBasedPairParameters:
     enabled_profiles: tuple[int, ...] = (1, 2)
     profile_1_units: float = 1000.0
     profile_2_units: float = 1000.0
-    profile_1_risk_multiplier: float = 1.0
-    profile_2_risk_multiplier: float = 1.0
+    profile_1_exit_threshold_scale: float = 1.0
+    profile_2_exit_threshold_scale: float = 1.0
     candle_count: int = 1500
     candle_price: str = "B"
     trade_macd_lookback: int = 3
@@ -58,7 +58,7 @@ class RuleBasedPairParameters:
             raise ValueError("enabled_profiles may contain each of 1 and 2 once")
         if min(
             self.profile_1_units, self.profile_2_units,
-            self.profile_1_risk_multiplier, self.profile_2_risk_multiplier,
+            self.profile_1_exit_threshold_scale, self.profile_2_exit_threshold_scale,
             self.candle_count, self.trade_macd_lookback,
             self.compared_macd_lookback,
         ) <= 0 or self.macd_shift < 0:
@@ -76,11 +76,16 @@ class RuleBasedPairParameters:
     def units_for_profile(self, profile: int) -> float:
         return self.profile_1_units if profile == 1 else self.profile_2_units
 
-    def risk_for_profile(self, profile: int) -> float:
-        return self.profile_1_risk_multiplier if profile == 1 else self.profile_2_risk_multiplier
+    def exit_scale_for_profile(self, profile: int) -> float:
+        return (
+            self.profile_1_exit_threshold_scale
+            if profile == 1
+            else self.profile_2_exit_threshold_scale
+        )
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "RuleBasedPairParameters":
+        value = _migrate_v1_pair(value)
         allowed = {item.name for item in fields(cls)}
         unknown = set(value) - allowed
         if unknown:
@@ -127,10 +132,31 @@ class RuleBasedPortfolioParameters:
             raise ValueError("pairs must be a list")
         if any(not isinstance(item, Mapping) for item in raw_pairs):
             raise ValueError("each pair must be an object")
+        schema_version = int(value.get("schema_version", 1))
+        if schema_version not in {1, PAIR_CONFIG_SCHEMA_VERSION}:
+            raise ValueError("unsupported P1/P2 pair-config schema version")
         return cls(
             pairs=tuple(RuleBasedPairParameters.from_mapping(item) for item in raw_pairs),
-            schema_version=int(value.get("schema_version", PAIR_CONFIG_SCHEMA_VERSION)),
+            schema_version=PAIR_CONFIG_SCHEMA_VERSION,
         )
+
+
+def _migrate_v1_pair(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Split the legacy size/exit multiplier while preserving behavior."""
+
+    payload = dict(value)
+    for profile in (1, 2):
+        old_name = f"profile_{profile}_risk_multiplier"
+        new_name = f"profile_{profile}_exit_threshold_scale"
+        if old_name not in payload:
+            continue
+        if new_name in payload:
+            raise ValueError(f"pair cannot contain both {old_name} and {new_name}")
+        multiplier = float(payload.pop(old_name))
+        units_name = f"profile_{profile}_units"
+        payload[units_name] = float(payload.get(units_name, 1000.0)) * multiplier
+        payload[new_name] = multiplier
+    return payload
 
 
 def load_rule_based_portfolio(path: str | Path) -> RuleBasedPortfolioParameters:

@@ -215,7 +215,7 @@ against the repo's own simulator before being trusted:
 |---|---|
 | Ledger reproduction (152/+24.50R 2015-2019, 290/+75.31R 2019-2026) | Exact match |
 | Loss/win structure (284 losers avg -0.858R, -13.04R total loss beyond -1R, 72 trades >2R summing 246.34R of 343.59R gross) | Exact match |
-| Exit thresholds are pip-denominated, not true R-multiples (3/4/10/15x risk_multiplier=1.0 = fixed 30/40/100/150 pips) | Confirmed against production defaults: `control.py` defaults to `units=1000.0, risk_multiplier=1.0`; `QB_RULE_RISK_MULTIPLIER` env var also defaults to "1" |
+| Exit thresholds are pip-denominated, not true R-multiples (3/4/10/15x scale=1.0 = fixed 30/40/100/150 pips) | Confirmed against production defaults: `control.py` defaults to `units=1000.0, exit_threshold_scale=1.0`; `QB_RULE_EXIT_THRESHOLD_SCALE` also defaults to "1" |
 | Hedging-account allows unlimited same-profile stacking | Confirmed by reading `_frequency_blocked` in `oanda_rule_based_trend.py` directly: on a hedging-enabled account it only blocks a same-profile entry if the existing position's timestamp is in the *current* H4 bar, not if it's simply still open from an earlier bar |
 | "0.125% NAV risk-sizing" deployment hazard | Partially corrected: `risk.py`'s NAV-based sizing function exists but is not called anywhere else in the codebase (`grep -rln` returns only `risk.py` itself) -- a latent architectural risk if wired in later, not a currently-active one |
 | K=3 multi-slot numbers | Exact match on all three era/K combinations (see section 6) |
@@ -231,7 +231,7 @@ corroborated the same conclusion via a different test.
 
 Tested Fable's proposed instrument-scale-factor (k = median H4 ATR ratio
 vs EUR/USD, applied to all price-denominated constants and to
-`risk_multiplier`) on GBP/USD and AUD/USD, the two pairs with existing
+the then-coupled `risk_multiplier`, now `exit_threshold_scale`) on GBP/USD and AUD/USD, the two pairs with existing
 M5 data. Sanity check: k=1.0 on EUR/USD reproduces the baseline exactly
 (PF 1.598, matching Fable's reported 1.60).
 

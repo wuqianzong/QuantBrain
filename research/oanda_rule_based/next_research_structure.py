@@ -35,7 +35,7 @@ class Clock:
         # just-completed H4 candle from its own timestamp, not UTC modulo 4.
         eligible=(stamp==pd.Timestamp(ctx.trend['time'])+pd.Timedelta(hours=4)) if self.minutes==240 else stamp.minute%self.minutes==self.phase
         if not eligible:
-            return (None,track.observe(p.profit_account_currency,ctx.risk_multiplier)) if self.down else None
+            return (None,track.observe(p.profit_account_currency,ctx.threshold_scale)) if self.down else None
         return self.family.evaluate(p,ctx,track) if self.down else self.family.evaluate(p,ctx)
 
 

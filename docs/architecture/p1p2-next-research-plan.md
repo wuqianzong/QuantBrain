@@ -85,7 +85,7 @@ The code also shows:
   closes the incumbent before the replacement necessarily fills.
 - The review harness PF is calculated from dollars; its drawdown is calculated
   from cumulative trade R, only at exits. These measure different objects.
-- Exit thresholds depend on account-currency profit and `risk_multiplier`.
+- Exit thresholds depend on account-currency profit and `exit_threshold_scale`.
   At 1,000 EUR/USD units and multiplier 1 they correspond to fixed pip levels;
   that equivalence does not automatically survive a position-size change.
 - `SellProfitTrack.discount()` explicitly mixes raw currency profit with

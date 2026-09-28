@@ -69,7 +69,7 @@ def simulate_candidate(
     enabled_profiles: tuple[int, ...] = (1, 2),
     entry_overrides: dict[str, Any] | None = None,
     exit_overrides: dict[str, Any] | None = None,
-    exit_risk_multiplier: float = 1.0,
+    exit_threshold_scale: float = 1.0,
     units: float = 1000.0,
     slippage_pips_per_side: float = 0.1,
     end_override: str | None = None,
@@ -200,7 +200,7 @@ def simulate_candidate(
             bars_open = max(0, current_h4 - position.entry_h4_index)
             exit_context = ExitFamilyContext(
                 snapshots["M5"], snapshots["M15"], snapshots[scope_name], snapshots["H4"],
-                risk_multiplier=exit_risk_multiplier,
+                threshold_scale=exit_threshold_scale,
                 config=exit_config,
             )
             managed = ManagedPosition(str(len(results) + 1), instrument, position.side, 73834 if position.profile == 1 else 63834,
@@ -287,7 +287,7 @@ def run_one(args: argparse.Namespace) -> None:
         enabled_profiles=profiles,
         entry_overrides=entry_overrides,
         exit_overrides=exit_overrides,
-        exit_risk_multiplier=args.exit_risk_multiplier,
+        exit_threshold_scale=args.exit_threshold_scale,
         end_override=args.end,
     )
     output = OUT / f"{args.name}.csv.gz"
@@ -298,7 +298,7 @@ def run_one(args: argparse.Namespace) -> None:
         "profiles": list(profiles),
         "entry_overrides": entry_overrides,
         "exit_overrides": exit_overrides,
-        "exit_risk_multiplier": args.exit_risk_multiplier,
+        "exit_threshold_scale": args.exit_threshold_scale,
         "end": args.end,
         **metrics(trades),
     }, sort_keys=True), flush=True)
@@ -311,7 +311,13 @@ if __name__ == "__main__":
     parser.add_argument("--profiles", default="1,2")
     parser.add_argument("--entry-json", default="{}")
     parser.add_argument("--exit-json", default="{}")
-    parser.add_argument("--exit-risk-multiplier", type=float, default=1.0)
+    parser.add_argument(
+        "--exit-threshold-scale",
+        "--exit-risk-multiplier",
+        dest="exit_threshold_scale",
+        type=float,
+        default=1.0,
+    )
     parser.add_argument("--end", default="2021-01-01")
     parsed = parser.parse_args()
     run_one(parsed) if parsed.name else main()

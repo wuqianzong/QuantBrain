@@ -66,8 +66,8 @@ does not issue API requests.
 
 The available controls are:
 
-- Profile 1 and Profile 2: enable or disable new entries, set base units, and
-  set the legacy risk multiplier.
+- Profile 1 and Profile 2: enable or disable new entries, set exact order units,
+  and independently set the exit threshold scale.
 - Practice execution: independently allow or block broker orders for every
   enabled rule strategy. This master switch is always visible beside the
   execution-mode status.

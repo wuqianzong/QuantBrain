@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from quantbrain.domain import Candle, Quote
+from quantbrain.domain import Candle, OrderSide, Quote
 from quantbrain.services.oanda_rule_based_trend import (
     OandaRuleBasedTrendTrader,
     RuleBasedOandaSettings,
@@ -13,6 +13,7 @@ from quantbrain.services.oanda_rule_based_trend import (
     _profile_for_magic,
     _trade_identity,
 )
+from quantbrain.strategies.rule_based_trend import EntryOrderType, RuleBasedEntryDecision
 
 
 class _Config:
@@ -74,6 +75,42 @@ class FakeRuleBroker:
 
 
 class OandaRuleBasedTrendTests(unittest.TestCase):
+    def test_order_units_are_independent_from_exit_threshold_scale(self) -> None:
+        broker = FakeRuleBroker()
+        broker.config = SimpleNamespace(allow_order_submission=True)
+        submitted = []
+        broker.submit_order = lambda intent: (  # type: ignore[method-assign]
+            submitted.append(intent)
+            or SimpleNamespace(accepted=True, broker_order_id="42")
+        )
+        trader = OandaRuleBasedTrendTrader(
+            broker,
+            RuleBasedOandaSettings(
+                units=1000,
+                exit_threshold_scale=0.75,
+                profile_1_units=1000,
+                profile_1_exit_threshold_scale=0.75,
+            ),
+        )
+        decision = RuleBasedEntryDecision(
+            profile=1,
+            strategy_id="rule_profile_1_uptrend",
+            side=OrderSide.BUY,
+            order_type=EntryOrderType.MARKET,
+            entry_price=150.0,
+            stop_loss=149.0,
+            take_profit=157.0,
+            legacy_magic=73834,
+            exit_magic_prefix="73834",
+            expiration_minutes=60,
+            reason="test",
+        )
+
+        trader._submit_entry(decision, "2026-09-28T00:00:00Z")
+
+        self.assertEqual(submitted[0].units, 1000)
+        self.assertEqual(trader.settings.exit_scale_for_profile(1), 0.75)
+
     def test_trade_identity_round_trips_legacy_magic(self) -> None:
         trade = {"id": "7", "clientExtensions": {"comment": "QuantBrain|m=73834|p=1"}}
         self.assertEqual(_trade_identity(trade), ("7", 73834))

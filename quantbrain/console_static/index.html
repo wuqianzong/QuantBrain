@@ -230,8 +230,8 @@
         <div class="card-top"><div><div class="strategy-name">Profile 1</div><div class="strategy-type">Rule-based · uptrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
         <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
         <div class="fields">
-          <label class="field">Portfolio unit scale<input name="units" type="number" min="1" max="1000000" step="1"></label>
-          <label class="field">Portfolio risk scale<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
+          <label class="field">Portfolio unit baseline<input name="units" type="number" min="1" max="1000000" step="1"></label>
+          <label class="field">Exit threshold scale<input name="exit_threshold_scale" type="number" min="0.1" max="3" step="0.05"></label>
         </div>
         <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
         <div class="last-result">No completed cycle recorded yet.</div>
@@ -243,8 +243,8 @@
         <div class="card-top"><div><div class="strategy-name">Profile 2</div><div class="strategy-type">Rule-based · downtrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
         <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
         <div class="fields">
-          <label class="field">Portfolio unit scale<input name="units" type="number" min="1" max="1000000" step="1"></label>
-          <label class="field">Portfolio risk scale<input name="risk_multiplier" type="number" min="0.1" max="3" step="0.1"></label>
+          <label class="field">Portfolio unit baseline<input name="units" type="number" min="1" max="1000000" step="1"></label>
+          <label class="field">Exit threshold scale<input name="exit_threshold_scale" type="number" min="0.1" max="3" step="0.05"></label>
         </div>
         <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
         <div class="last-result">No completed cycle recorded yet.</div>
@@ -365,7 +365,7 @@
               ? 'Portfolio entry off · exits active'
               : `${shortOutcome(latest?.entry_results?.[`profile_${profile}`]?.status)} · exits active`;
           const size = document.createElement('span'); size.className = 'market-profile-size';
-          size.textContent = `${Number(pair[`profile_${profile}_units`]).toLocaleString()} units · ${Number(pair[`profile_${profile}_risk_multiplier`]).toFixed(2)}× risk`;
+          size.textContent = `${Number(pair[`profile_${profile}_units`]).toLocaleString()} order units · ${Number(pair[`profile_${profile}_exit_threshold_scale`]).toFixed(2)}× exit thresholds`;
           row.append(profileName, status, size); profiles.appendChild(row);
         });
         card.appendChild(profiles); container.appendChild(card);
@@ -410,7 +410,7 @@
           const basic = document.createElement('div'); basic.className = 'pair-basic-fields';
           basic.append(
             parameterInput('base', 'units', stored.parameters.units),
-            parameterInput('base', 'risk_multiplier', stored.parameters.risk_multiplier)
+            parameterInput('base', 'exit_threshold_scale', stored.parameters.exit_threshold_scale)
           );
           const advanced = document.createElement('details'); advanced.className = 'advanced-parameters';
           const advancedSummary = document.createElement('summary'); advancedSummary.textContent = 'Entry and exit parameters'; advanced.appendChild(advancedSummary);

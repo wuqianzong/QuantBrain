@@ -32,7 +32,10 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
         self.assertEqual(pair.candle_count, settings.candle_count)
         self.assertEqual(pair.candle_price, settings.candle_price)
         self.assertEqual(pair.profile_1_units, settings.units_for_profile(1))
-        self.assertEqual(pair.profile_2_risk_multiplier, settings.risk_for_profile(2))
+        self.assertEqual(
+            pair.profile_2_exit_threshold_scale,
+            settings.exit_scale_for_profile(2),
+        )
         self.assertEqual(pair.snapshots.macd_fast_period, 10)
         self.assertEqual(pair.entries.profile1_target_price_distance, 0.05)
         self.assertEqual(pair.exits.runner_profit_multiple, 15.0)
@@ -48,11 +51,8 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
         self.assertEqual([item.instrument for item in portfolio.pairs], ["EUR_USD", "USD_JPY"])
         usd_jpy = portfolio.pairs[1]
         self.assertEqual(usd_jpy.enabled_profiles, (1,))
-        self.assertAlmostEqual(
-            usd_jpy.profile_1_units * usd_jpy.profile_1_risk_multiplier,
-            1000.0,
-        )
-        self.assertAlmostEqual(usd_jpy.profile_1_risk_multiplier, 0.75)
+        self.assertAlmostEqual(usd_jpy.profile_1_units, 1000.0)
+        self.assertAlmostEqual(usd_jpy.profile_1_exit_threshold_scale, 0.75)
         self.assertAlmostEqual(usd_jpy.entries.profile1_minimum_stop_distance, 0.4280710659898481)
         self.assertAlmostEqual(usd_jpy.exits.profile1_initial_target_price_distance, 7.134517766497469)
 
@@ -61,6 +61,17 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
             RuleBasedPairParameters.from_mapping(
                 {"instrument": "GBP_USD", "entries": {"rsi_magic": 42}}
             )
+
+    def test_v1_pair_config_migration_preserves_submitted_size_and_exit_scale(self) -> None:
+        pair = RuleBasedPairParameters.from_mapping(
+            {
+                "instrument": "USD_JPY",
+                "profile_1_units": 1333.3333333333333,
+                "profile_1_risk_multiplier": 0.75,
+            }
+        )
+        self.assertAlmostEqual(pair.profile_1_units, 1000.0)
+        self.assertAlmostEqual(pair.profile_1_exit_threshold_scale, 0.75)
 
     def test_state_paths_preserve_eurusd_and_isolate_other_pairs(self) -> None:
         base = Path("logs/oanda_rule_based_state.json")
@@ -85,7 +96,7 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
                     enabled_profiles=(2,),
                     profile_1_units=900,
                     profile_2_units=600,
-                    profile_2_risk_multiplier=1.5,
+                    profile_2_exit_threshold_scale=1.5,
                     entries=RuleBasedTrendConfig(profile2_limit_adx_max=25.0),
                 ),
             )
@@ -108,7 +119,7 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
         self.assertEqual(eur.profile_1_units, 2400)
         self.assertEqual(eur.profile_2_units, 400)
         self.assertEqual(gbp.profile_2_units, 300)
-        self.assertEqual(gbp.profile_2_risk_multiplier, 3.0)
+        self.assertEqual(gbp.profile_2_exit_threshold_scale, 3.0)
         self.assertTrue(eur.namespace_instrument_client_ids)
         self.assertEqual(
             trader.traders["GBP_USD"].entries.config.profile2_limit_adx_max,
@@ -170,7 +181,7 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
                         "enabled": False,
                         "parameters": {
                             "units": 1400,
-                            "risk_multiplier": 1.2,
+                            "exit_threshold_scale": 1.2,
                             "entries": entry,
                             "exits": exits,
                         },

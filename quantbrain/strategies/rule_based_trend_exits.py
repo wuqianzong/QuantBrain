@@ -111,7 +111,7 @@ class ExitFamilyContext:
     compared: Mapping[str, Any]
     scope: Mapping[str, Any]
     trend: Mapping[str, Any]
-    risk_multiplier: float = 1.0
+    threshold_scale: float = 1.0
     ibb_multiplier: float = 1.0
     # False is the approved Python/OANDA behavior after the frozen parity study.
     # Research replays may set True to reproduce MQL5's stepwise int division.
@@ -119,7 +119,7 @@ class ExitFamilyContext:
     config: RuleBasedExitConfig = field(default_factory=RuleBasedExitConfig)
 
     def __post_init__(self) -> None:
-        if self.risk_multiplier <= 0 or self.ibb_multiplier <= 0:
+        if self.threshold_scale <= 0 or self.ibb_multiplier <= 0:
             raise ValueError("exit multipliers must be positive")
 
 
@@ -138,14 +138,14 @@ class SellProfitTrack:
     maximum_profit_units: float = 0.0
     maximum_loss_units: float = 0.0
 
-    def observe(self, profit: float, risk_multiplier: float) -> "SellProfitTrack":
-        units = _mql_round(profit / risk_multiplier, 2)
+    def observe(self, profit: float, threshold_scale: float) -> "SellProfitTrack":
+        units = _mql_round(profit / threshold_scale, 2)
         return SellProfitTrack(
             maximum_profit_units=max(self.maximum_profit_units, units),
             maximum_loss_units=min(self.maximum_loss_units, units),
         )
 
-    def discount(self, profit: float, risk_multiplier: float) -> float:
+    def discount(self, profit: float, threshold_scale: float) -> float:
         if self.maximum_profit_units <= 0:
             return 0.0
         # This intentionally mirrors the current MQL5 expression, including
@@ -169,7 +169,7 @@ class UptrendExitFamily:
             return None
         trend = context.trend
         profit = position.profit_account_currency
-        risk = context.risk_multiplier
+        risk = context.threshold_scale
         cfg = context.config
         current = position.current_price
         reason = _uptrend_trigger(position, context)
@@ -296,7 +296,7 @@ class DowntrendExitFamily:
         track: SellProfitTrack | None = None,
     ) -> tuple[PositionProtectionDecision | None, SellProfitTrack]:
         track = (track or SellProfitTrack()).observe(
-            position.profit_account_currency, context.risk_multiplier
+            position.profit_account_currency, context.threshold_scale
         )
         if not magic_matches_family(position.legacy_magic, self.magic_prefix):
             return None, track
@@ -317,7 +317,7 @@ class DowntrendExitFamily:
 
         trend = context.trend
         profit = position.profit_account_currency
-        risk = context.risk_multiplier
+        risk = context.threshold_scale
         cfg = context.config
         current = position.current_price
         reason = _downtrend_trigger(position, context)
@@ -476,7 +476,7 @@ def _uptrend_trigger(position: ManagedPosition, context: ExitFamilyContext) -> s
     t = context.trend
     c = context.compared
     p = position.profit_account_currency
-    r = context.risk_multiplier
+    r = context.threshold_scale
     cfg = context.config
     price = position.current_price
     side = position.side
@@ -513,7 +513,7 @@ def _downtrend_trigger(position: ManagedPosition, context: ExitFamilyContext) ->
     t = context.trend
     c = context.compared
     p = position.profit_account_currency
-    r = context.risk_multiplier
+    r = context.threshold_scale
     cfg = context.config
     price = position.current_price
     side = position.side

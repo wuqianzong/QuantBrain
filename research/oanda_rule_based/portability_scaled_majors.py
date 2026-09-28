@@ -8,7 +8,7 @@ check). Scaled:
   - entry side (config-injectable, no risk): profile1_minimum_stop_distance
     (30-pip floor), profile1/2_target_price_distance (0.05/0.02) -- all via
     RuleBasedTrendConfig, zero changes to production code.
-  - exit side dollar thresholds: ExitFamilyContext.risk_multiplier=k instead
+  - exit side dollar thresholds: ExitFamilyContext.threshold_scale=k instead
     of the default 1.0, so "profit >= 3*risk" scales proportionally to the
     instrument's own volatility instead of staying a fixed EUR/USD-calibrated
     dollar amount.
@@ -182,7 +182,7 @@ def simulate_scaled(dataset: str, scale: float, units: float = 1000.0, slippage_
             bars_open = max(0, current_h4 - position.entry_h4_index)
             exit_context = ExitFamilyContext(
                 snapshots["M5"], snapshots["M15"], snapshots[scope_name], snapshots["H4"],
-                risk_multiplier=scale,
+                threshold_scale=scale,
             )
             managed = ManagedPosition(str(len(results) + 1), instrument, position.side, 73834 if position.profile == 1 else 63834,
                                       position.entry_price, float(bid_bar.close), profit, position.stop_loss, position.take_profit, bars_open)
