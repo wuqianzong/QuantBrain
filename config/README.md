@@ -23,3 +23,7 @@ For USD/JPY P1, `profile_1_units=1000` is the submitted order size and
 `profile_1_exit_threshold_scale=0.75` independently preserves the tested
 exit-profit threshold calibration. See
 `docs/architecture/p1p2-usdjpy-parameter-study.md` for the validation record.
+
+The complete human-readable definition, usage guidance, change behavior, and
+side-by-side EUR/USD and USD/JPY values are maintained in
+`docs/architecture/p1p2-production-parameter-reference.md`.

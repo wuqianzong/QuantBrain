@@ -63,6 +63,8 @@ pairs in the console.
 The console places an information button beside every editable parameter. Its
 embedded manual explains the rule, direction of change, example, and whether
 the value affects future entries or the next exit cycle for open positions.
+The committed value-by-value reference is
+`docs/architecture/p1p2-production-parameter-reference.md`.
 
 ## Parameter blocks
 
