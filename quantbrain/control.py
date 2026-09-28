@@ -21,7 +21,7 @@ from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
-CONTROL_SCHEMA_VERSION = 4
+CONTROL_SCHEMA_VERSION = 5
 STRATEGY_IDS = ("profile_1", "profile_2", "profile_5_h3_shadow")
 
 
@@ -41,11 +41,11 @@ def default_control_state() -> dict[str, Any]:
         "strategies": {
             "profile_1": {
                 "enabled": False,
-                "parameters": {"units": 1000.0, "exit_threshold_scale": 1.0},
+                "parameters": {},
             },
             "profile_2": {
                 "enabled": False,
-                "parameters": {"units": 1000.0, "exit_threshold_scale": 1.0},
+                "parameters": {},
             },
             "profile_5_h3_shadow": {
                 "enabled": False,
@@ -286,19 +286,17 @@ class StrategyControlStore:
     def _migrate(self, state: Any) -> dict[str, Any]:
         if not isinstance(state, dict):
             raise ValueError("strategy control state must be an object")
-        if state.get("schema_version") in {1, 2, 3}:
+        if state.get("schema_version") in {1, 2, 3, 4}:
             migrated = deepcopy(state)
             previous_version = int(migrated["schema_version"])
+            if previous_version <= 3:
+                for profiles in migrated.get("pair_profiles", {}).values():
+                    for profile in profiles.values():
+                        self._split_legacy_multiplier(profile.get("parameters", {}))
             for strategy_id in ("profile_1", "profile_2"):
-                parameters = (
-                    migrated.get("strategies", {})
-                    .get(strategy_id, {})
-                    .get("parameters", {})
-                )
-                self._split_legacy_multiplier(parameters)
-            for profiles in migrated.get("pair_profiles", {}).values():
-                for profile in profiles.values():
-                    self._split_legacy_multiplier(profile.get("parameters", {}))
+                strategy = migrated.get("strategies", {}).get(strategy_id, {})
+                if isinstance(strategy, dict):
+                    strategy["parameters"] = {}
             migrated["schema_version"] = CONTROL_SCHEMA_VERSION
             migrated.setdefault("practice_execution_enabled", False)
             migrated.setdefault("pair_profiles", {})
@@ -388,17 +386,8 @@ class StrategyControlStore:
         parameters = value["parameters"]
         if not isinstance(parameters, Mapping):
             raise ValueError("parameters must be an object")
-        expected = (
-            {"units", "exit_threshold_scale"}
-            if strategy_id in {"profile_1", "profile_2"}
-            else {"poll_seconds"}
-        )
+        expected = set() if strategy_id in {"profile_1", "profile_2"} else {"poll_seconds"}
         if set(parameters) != expected:
             raise ValueError(f"invalid parameters for {strategy_id}")
-        if strategy_id in {"profile_1", "profile_2"}:
-            cls._number(parameters["units"], "units", 1.0, 1_000_000.0)
-            cls._number(
-                parameters["exit_threshold_scale"], "exit_threshold_scale", 0.1, 3.0
-            )
-        else:
+        if strategy_id == "profile_5_h3_shadow":
             cls._number(parameters["poll_seconds"], "poll_seconds", 60.0, 3600.0)

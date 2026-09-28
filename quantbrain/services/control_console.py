@@ -347,19 +347,11 @@ class PracticeStrategySupervisor:
                     for profile in (1, 2)
                     if strategies[f"profile_{profile}"]["enabled"]
                 )
-                p1 = strategies["profile_1"]["parameters"]
-                p2 = strategies["profile_2"]["parameters"]
                 if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
                     self._rule_trader.apply_pair_profile_controls(
                         state["pair_profiles"]
                     )
-                    self._rule_trader.apply_profile_controls(
-                        enabled,
-                        float(p1["units"]),
-                        float(p2["units"]),
-                        float(p1["exit_threshold_scale"]),
-                        float(p2["exit_threshold_scale"]),
-                    )
+                    self._rule_trader.apply_profile_controls(enabled)
                 else:
                     instrument = self._rule_trader.settings.instrument
                     profiles = state["pair_profiles"][instrument]
@@ -376,18 +368,12 @@ class PracticeStrategySupervisor:
                             for profile in enabled
                             if profiles[f"profile_{profile}"]["enabled"]
                         ),
-                        float(profiles["profile_1"]["parameters"]["units"])
-                        * float(p1["units"])
-                        / self._base_rule_settings.units_for_profile(1),
-                        float(profiles["profile_2"]["parameters"]["units"])
-                        * float(p2["units"])
-                        / self._base_rule_settings.units_for_profile(2),
-                        float(profiles["profile_1"]["parameters"]["exit_threshold_scale"])
-                        * float(p1["exit_threshold_scale"])
-                        / self._base_rule_settings.exit_scale_for_profile(1),
-                        float(profiles["profile_2"]["parameters"]["exit_threshold_scale"])
-                        * float(p2["exit_threshold_scale"])
-                        / self._base_rule_settings.exit_scale_for_profile(2),
+                    )
+                    self._rule_trader.apply_pair_sizing(
+                        float(profiles["profile_1"]["parameters"]["units"]),
+                        float(profiles["profile_2"]["parameters"]["units"]),
+                        float(profiles["profile_1"]["parameters"]["exit_threshold_scale"]),
+                        float(profiles["profile_2"]["parameters"]["exit_threshold_scale"]),
                     )
                 self._run_worker("rule_based", self._rule_trader.run_once)
                 next_rule = time.monotonic() + self._base_rule_settings.poll_seconds

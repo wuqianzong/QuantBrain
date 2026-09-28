@@ -224,16 +224,12 @@
         <div class="settings-layout">
           <nav class="settings-nav" aria-label="Settings sections"><button class="active" type="button">Strategies</button></nav>
           <section class="settings-content" aria-label="Strategy settings">
-            <div class="section-head"><div><h2>Strategy Settings</h2><span class="refresh">Portfolio and pair-specific controls</span></div><span class="refresh" id="refreshed">Waiting for status</span></div>
+            <div class="section-head"><div><h2>Strategy Settings</h2><span class="refresh">Portfolio entry switches and pair-specific parameters</span></div><span class="refresh" id="refreshed">Waiting for status</span></div>
             <section class="grid">
       <article class="card" data-strategy="profile_1" data-worker="rule_based">
         <div class="card-top"><div><div class="strategy-name">Profile 1</div><div class="strategy-type">Rule-based · uptrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
         <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
-        <div class="fields">
-          <label class="field">Portfolio unit baseline<input name="units" type="number" min="1" max="1000000" step="1"></label>
-          <label class="field">Exit threshold scale<input name="exit_threshold_scale" type="number" min="0.1" max="3" step="0.05"></label>
-        </div>
-        <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
+        <div class="buttons"><button class="secondary run">Run now</button></div>
         <div class="last-result">No completed cycle recorded yet.</div>
         <div class="pair-settings" data-profile="1"></div>
         <div class="footnote">The main switch controls P1 across the portfolio. Pair switches and parameters below apply only to that market. Existing positions continue using the 73834 exit family.</div>
@@ -242,11 +238,7 @@
       <article class="card" data-strategy="profile_2" data-worker="rule_based">
         <div class="card-top"><div><div class="strategy-name">Profile 2</div><div class="strategy-type">Rule-based · downtrend</div></div><label class="toggle"><input class="enabled" type="checkbox"><span class="slider"></span></label></div>
         <div class="worker"><span class="dot"></span><span class="worker-text">Waiting</span></div>
-        <div class="fields">
-          <label class="field">Portfolio unit baseline<input name="units" type="number" min="1" max="1000000" step="1"></label>
-          <label class="field">Exit threshold scale<input name="exit_threshold_scale" type="number" min="0.1" max="3" step="0.05"></label>
-        </div>
-        <div class="buttons"><button class="save">Save parameters</button><button class="secondary run">Run now</button></div>
+        <div class="buttons"><button class="secondary run">Run now</button></div>
         <div class="last-result">No completed cycle recorded yet.</div>
         <div class="pair-settings" data-profile="2"></div>
         <div class="footnote">The main switch controls P2 across the portfolio. Pair switches and parameters below apply only to that market. Turning off keeps the 63834 exit protection active.</div>
@@ -562,7 +554,6 @@
           const id = card.dataset.strategy, config = data.control.strategies[id], worker = data.workers[card.dataset.worker];
           if (firstLoad || !card.matches(':focus-within')) {
             card.querySelector('.enabled').checked = config.enabled;
-            Object.entries(config.parameters).forEach(([name, value]) => { const input=card.querySelector(`[name="${name}"]`); if(input) input.value=value; });
           }
           const status = card.querySelector('.worker'), statusText = card.querySelector('.worker-text');
           status.className = `worker${worker.state === 'ERROR' ? ' error' : ''}`;
@@ -596,16 +587,6 @@
       } catch (error) { toast(error.message, true); }
     };
     cards.forEach(card => {
-      card.querySelector('.save').addEventListener('click', async event => {
-        const button=event.currentTarget, parameters={};
-        card.querySelector('.fields').querySelectorAll('input[type=number]').forEach(input => parameters[input.name]=Number(input.value));
-        button.disabled=true;
-        try {
-          const response=await fetch(`/api/strategies/${card.dataset.strategy}`, {method:'PATCH', headers:{'Content-Type':'application/json','X-QuantBrain-Control-Token':token}, body:JSON.stringify({parameters})});
-          const body=await response.json(); if(!response.ok) throw new Error(body.error || 'Save failed');
-          toast('Strategy controls saved'); await refresh();
-        } catch(error) { toast(error.message, true); } finally { button.disabled=false; }
-      });
       card.querySelector('.enabled').addEventListener('change', async event => {
         const toggle = event.currentTarget;
         const requested = toggle.checked;

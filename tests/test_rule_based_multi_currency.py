@@ -81,7 +81,7 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
             Path("logs/oanda_rule_based_state.usd_jpy.json"),
         )
 
-    def test_console_controls_scale_pair_sizes_and_intersect_profiles(self) -> None:
+    def test_console_switches_preserve_pair_parameters_and_intersect_profiles(self) -> None:
         broker = SimpleNamespace(config=SimpleNamespace(allow_order_submission=False))
         portfolio = RuleBasedPortfolioParameters(
             pairs=(
@@ -110,16 +110,16 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
                 ),
                 portfolio,
             )
-            trader.apply_profile_controls((1, 2), 2000, 500, 1.0, 2.0)
+            trader.apply_profile_controls((1, 2))
 
         eur = trader.traders["EUR_USD"].settings
         gbp = trader.traders["GBP_USD"].settings
         self.assertEqual(eur.enabled_profiles, (1, 2))
         self.assertEqual(gbp.enabled_profiles, (2,))
-        self.assertEqual(eur.profile_1_units, 2400)
-        self.assertEqual(eur.profile_2_units, 400)
-        self.assertEqual(gbp.profile_2_units, 300)
-        self.assertEqual(gbp.profile_2_exit_threshold_scale, 3.0)
+        self.assertEqual(eur.profile_1_units, 1200)
+        self.assertEqual(eur.profile_2_units, 800)
+        self.assertEqual(gbp.profile_2_units, 600)
+        self.assertEqual(gbp.profile_2_exit_threshold_scale, 1.5)
         self.assertTrue(eur.namespace_instrument_client_ids)
         self.assertEqual(
             trader.traders["GBP_USD"].entries.config.profile2_limit_adx_max,
@@ -189,7 +189,7 @@ class MultiCurrencyConfigurationTests(unittest.TestCase):
                 }
             }
         )
-        trader.apply_profile_controls((1, 2), 1000, 1000, 1.0, 1.0)
+        trader.apply_profile_controls((1, 2))
         child = trader.traders["EUR_USD"]
         self.assertNotIn(1, child.settings.enabled_profiles)
         self.assertEqual(child.exit_configs[1].runner_profit_multiple, 19.0)

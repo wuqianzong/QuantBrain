@@ -92,10 +92,10 @@ class ControlConsoleTests(unittest.TestCase):
             )
             app = ConsoleApplication(supervisor, token="test-token")
             state = app.update_strategy(
-                "profile_2", {"enabled": True, "parameters": {"units": 2000}}
+                "profile_2", {"enabled": True}
             )
         self.assertTrue(state["strategies"]["profile_2"]["enabled"])
-        self.assertEqual(state["strategies"]["profile_2"]["parameters"]["units"], 2000)
+        self.assertEqual(state["strategies"]["profile_2"]["parameters"], {})
 
     def test_console_updates_one_pair_profile_without_disabling_exits(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -147,7 +147,7 @@ class ControlConsoleTests(unittest.TestCase):
         source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn("addEventListener('change'", source)
         self.assertIn("JSON.stringify({enabled: requested})", source)
-        self.assertIn("Save parameters", source)
+        self.assertNotIn(">Save parameters</button>", source)
         self.assertIn("Live activity", source)
         self.assertIn("P1/P2 Markets", source)
         self.assertIn("renderRulePairs", source)
@@ -158,9 +158,9 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertNotIn("Profile 5 H3", source)
         self.assertIn("`ENTRY ${config.enabled ? 'ON' : 'OFF'}`", source)
         self.assertIn("Exit engine checked", source)
-        self.assertIn("Exit threshold scale", source)
         self.assertIn("exit_threshold_scale", source)
         self.assertNotIn("Portfolio risk scale", source)
+        self.assertNotIn("Portfolio unit baseline", source)
         self.assertNotIn("JSON.stringify({enabled:card.querySelector", source)
 
     def test_supervisor_activity_feed_summarizes_rule_outcome(self) -> None:

@@ -105,7 +105,7 @@ the strategy even when the displayed period number is the same.
 - Entry side/order: buy market
 - Entry timeframes: M5 and M15 confirmation, dynamic M30/H4 scope, H4 regime
 - Default base units: 1,000
-- Console controls: entry enabled, exact order units, independent exit threshold scale
+- Console controls: portfolio entry switch plus pair-specific order units and exit threshold scale
 
 ### Preserved behavior
 
@@ -128,7 +128,7 @@ the configured units only after the broker-neutral decision exists.
 - Entry side/order: sell market or GTD limit, depending on the preserved setup
 - Entry timeframes: M5 and M15 confirmation, dynamic M30/H4 scope, H4 regime
 - Default base units: 1,000
-- Console controls: entry enabled, exact order units, independent exit threshold scale
+- Console controls: portfolio entry switch plus pair-specific order units and exit threshold scale
 
 ### Preserved behavior
 
@@ -259,7 +259,7 @@ The console has independent controls:
 
 1. **Allow practice orders**: master permission for P1/P2 broker mutations.
 2. **P1/P2 entry switch**: eligibility for that profile's new entries.
-3. **Order units/exit threshold scale**: independent, validated runtime values.
+3. **Pair order units/exit threshold scale**: independent, validated values with no portfolio-level scaling.
 4. **H3 shadow switch/polling**: orderless collection controls.
 
 A P1/P2 order requires the practice master switch, the profile entry switch,

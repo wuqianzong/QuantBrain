@@ -30,12 +30,12 @@ class StrategyControlStoreTests(unittest.TestCase):
             store.load()
             changed = store.update_strategy(
                 "profile_1",
-                {"enabled": True, "parameters": {"units": 2500, "exit_threshold_scale": 0.5}},
+                {"enabled": True},
             )
             loaded = store.load()
             audit = [json.loads(line) for line in store.audit_path.read_text().splitlines()]
         self.assertEqual(changed["revision"], 1)
-        self.assertEqual(loaded["strategies"]["profile_1"]["parameters"]["units"], 2500)
+        self.assertEqual(loaded["strategies"]["profile_1"]["parameters"], {})
         self.assertEqual(audit[0]["strategy_id"], "profile_1")
         self.assertIn("record_sha256", audit[0])
 
@@ -67,15 +67,11 @@ class StrategyControlStoreTests(unittest.TestCase):
             }
             path.write_text(json.dumps(legacy), encoding="utf-8")
             migrated = StrategyControlStore(path).load()
-        self.assertEqual(migrated["schema_version"], 4)
+        self.assertEqual(migrated["schema_version"], 5)
         self.assertTrue(migrated["strategies"]["profile_1"]["enabled"])
         self.assertTrue(migrated["strategies"]["profile_2"]["enabled"])
         self.assertFalse(migrated["practice_execution_enabled"])
-        self.assertEqual(migrated["strategies"]["profile_1"]["parameters"]["units"], 500.0)
-        self.assertEqual(
-            migrated["strategies"]["profile_1"]["parameters"]["exit_threshold_scale"],
-            0.5,
-        )
+        self.assertEqual(migrated["strategies"]["profile_1"]["parameters"], {})
 
     def test_rejects_unknown_and_out_of_range_parameters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -83,7 +79,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             store.load()
             with self.assertRaisesRegex(ValueError, "invalid parameters"):
                 store.update_strategy("profile_1", {"parameters": {"stop_atr": 9}})
-            with self.assertRaisesRegex(ValueError, "between 0.1 and 3"):
+            with self.assertRaisesRegex(ValueError, "invalid parameters"):
                 store.update_strategy("profile_2", {"parameters": {"exit_threshold_scale": 4}})
 
     def test_v3_pair_migration_splits_units_from_exit_scale(self) -> None:
@@ -126,7 +122,7 @@ class StrategyControlStoreTests(unittest.TestCase):
             migrated = StrategyControlStore(path).load()
 
         parameters = migrated["pair_profiles"]["USD_JPY"]["profile_1"]["parameters"]
-        self.assertEqual(migrated["schema_version"], 4)
+        self.assertEqual(migrated["schema_version"], 5)
         self.assertAlmostEqual(parameters["units"], 1000.0)
         self.assertEqual(parameters["exit_threshold_scale"], 0.75)
 

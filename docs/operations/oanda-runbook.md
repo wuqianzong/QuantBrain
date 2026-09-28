@@ -66,8 +66,9 @@ does not issue API requests.
 
 The available controls are:
 
-- Profile 1 and Profile 2: enable or disable new entries, set exact order units,
-  and independently set the exit threshold scale.
+- Profile 1 and Profile 2: portfolio-wide switches enable or disable new
+  entries; each pair/profile independently sets exact order units and exit
+  threshold scale.
 - Practice execution: independently allow or block broker orders for every
   enabled rule strategy. This master switch is always visible beside the
   execution-mode status.
@@ -93,8 +94,8 @@ its displayed state is authoritative. Enabling the browser switch can place
 orders only in the displayed practice account; a live environment remains a
 hard startup error.
 
-Strategy switches save immediately when clicked. Parameter fields use their
-separate **Save parameters** button. Each card reports two independent states,
+Strategy switches save immediately when clicked. Each pair editor saves its
+own parameters with **Save pair parameters**. Each card reports two independent states,
 for example `ENTRY ON · WORKER HEALTHY`: entry state says whether new trades
 are eligible, while worker health only says the latest evaluation completed
 without an operational error. **Run now** performs an immediate evaluation; it

@@ -22,9 +22,8 @@ LOGGER = logging.getLogger("quantbrain.oanda_multi_currency_trend")
 class OandaMultiCurrencyTrendTrader:
     """Run one isolated P1/P2 engine per configured instrument.
 
-    The console's units and exit-threshold values act as portfolio-wide controls.
-    A value equal to the base runtime setting leaves each pair's configured
-    units and exit threshold scale unchanged.
+    Portfolio switches control entry eligibility. Sizing and exit thresholds
+    come exclusively from each pair/profile configuration.
     """
 
     def __init__(
@@ -36,14 +35,6 @@ class OandaMultiCurrencyTrendTrader:
         self.broker = broker
         self.settings = settings
         self.portfolio = portfolio
-        self._base_units = {
-            1: settings.units_for_profile(1),
-            2: settings.units_for_profile(2),
-        }
-        self._base_exit_scale = {
-            1: settings.exit_scale_for_profile(1),
-            2: settings.exit_scale_for_profile(2),
-        }
         self.pair_profile_controls: dict[str, dict[int, dict[str, Any]]] = {
             pair.instrument: {
                 profile: {
@@ -83,15 +74,7 @@ class OandaMultiCurrencyTrendTrader:
     def apply_profile_controls(
         self,
         enabled_profiles: tuple[int, ...],
-        profile_1_units: float,
-        profile_2_units: float,
-        profile_1_exit_threshold_scale: float,
-        profile_2_exit_threshold_scale: float,
     ) -> None:
-        controls = {
-            1: (profile_1_units, profile_1_exit_threshold_scale),
-            2: (profile_2_units, profile_2_exit_threshold_scale),
-        }
         for instrument, trader in self.traders.items():
             pair_controls = self.pair_profile_controls[instrument]
             trader.apply_profile_controls(
@@ -100,14 +83,12 @@ class OandaMultiCurrencyTrendTrader:
                     for profile in enabled_profiles
                     if pair_controls[profile]["enabled"]
                 ),
-                pair_controls[1]["units"] * controls[1][0] / self._base_units[1],
-                pair_controls[2]["units"] * controls[2][0] / self._base_units[2],
-                pair_controls[1]["exit_threshold_scale"]
-                * controls[1][1]
-                / self._base_exit_scale[1],
-                pair_controls[2]["exit_threshold_scale"]
-                * controls[2][1]
-                / self._base_exit_scale[2],
+            )
+            trader.apply_pair_sizing(
+                pair_controls[1]["units"],
+                pair_controls[2]["units"],
+                pair_controls[1]["exit_threshold_scale"],
+                pair_controls[2]["exit_threshold_scale"],
             )
 
     def apply_pair_profile_controls(

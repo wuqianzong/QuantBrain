@@ -49,15 +49,16 @@ The console also persists an audited control record for each pair/profile. Its
 pair switch controls new entries and pending entries only. Exit management is
 always active for existing managed positions, including when either the pair
 entry switch or the portfolio-wide profile switch is off. Each pair/profile has
-independent order units, exit-threshold scale, entry parameters, and exit parameters. The JSON pair
-registry supplies defaults when a pair is first added; subsequent console edits
-are stored in `logs/strategy_control.json` and its audit journal.
+independent order units, exit-threshold scale, entry parameters, and exit
+parameters. The JSON pair registry supplies defaults when a pair is first
+added; subsequent console edits are stored in `logs/strategy_control.json` and
+its audit journal.
 
-Pair configuration owns the order units and exit threshold scale. Console values act
-as portfolio-wide scales relative to the startup `QB_RULE_UNITS` and
-`QB_RULE_EXIT_THRESHOLD_SCALE`. With the existing defaults of 1000 units and 1.0,
-the console defaults leave pair values unchanged. Setting P1 units to 2000
-doubles every pair's configured P1 units while preserving their ratios.
+Pair/profile configuration is the sole source for order units and exit
+threshold scale. The portfolio-wide P1/P2 controls only enable or disable new
+entries. `QB_RULE_UNITS` and `QB_RULE_EXIT_THRESHOLD_SCALE` remain fallback
+defaults for the standalone single-pair service; they do not scale configured
+pairs in the console.
 
 ## Parameter blocks
 

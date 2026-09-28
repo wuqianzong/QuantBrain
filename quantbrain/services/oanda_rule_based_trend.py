@@ -201,15 +201,20 @@ class OandaRuleBasedTrendTrader:
     def apply_profile_controls(
         self,
         enabled_profiles: tuple[int, ...],
+    ) -> None:
+        """Apply portfolio-wide entry switches without changing pair parameters."""
+        self.settings = replace(self.settings, enabled_profiles=enabled_profiles)
+
+    def apply_pair_sizing(
+        self,
         profile_1_units: float,
         profile_2_units: float,
         profile_1_exit_threshold_scale: float,
         profile_2_exit_threshold_scale: float,
     ) -> None:
-        """Apply the live console controls without rebuilding indicator state."""
+        """Apply this pair's sizing and exit calibration."""
         self.settings = replace(
             self.settings,
-            enabled_profiles=enabled_profiles,
             profile_1_units=profile_1_units,
             profile_2_units=profile_2_units,
             profile_1_exit_threshold_scale=profile_1_exit_threshold_scale,
