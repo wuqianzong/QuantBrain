@@ -78,6 +78,8 @@ should still be compared with the frozen backtest. Begin any approved real run
 at a smaller unit size than practice and increase only after the same ledger
 checks remain healthy.
 
-The current console is deliberately practice-only. A separate reviewed change
-is required to support a live OANDA environment; copying a live account ID into
-the present console will fail its startup guard.
+Live and practice now run as separate instances of the same reviewed console
+code. Their settings, state, locks and logs are isolated, and live starts with
+new entries disarmed. See
+[Dual OANDA console instances](dual-oanda-console-instances.md) for the live
+guard, unit cap and credential setup.

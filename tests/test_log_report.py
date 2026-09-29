@@ -42,6 +42,8 @@ class LogReportTests(unittest.TestCase):
                     "event": "performance.account.snapshot",
                     "timestamp": "2026-01-01T23:55:00Z",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "currency": "USD",
                     "nav": 10000.0,
                 },
@@ -49,6 +51,8 @@ class LogReportTests(unittest.TestCase):
                     "event": "performance.account.snapshot",
                     "timestamp": "2026-01-02T00:00:00Z",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "currency": "USD",
                     "nav": 10006.0,
                     "nav_drawdown_percent": 0.2,
@@ -57,6 +61,8 @@ class LogReportTests(unittest.TestCase):
                     "event": "performance.trade.snapshot",
                     "timestamp": "2026-01-01T23:56:00Z",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "trade_id": "21",
                     "instrument": "USD_JPY",
                     "profile": 2,
@@ -67,6 +73,8 @@ class LogReportTests(unittest.TestCase):
                     "event": "performance.trade.snapshot",
                     "timestamp": "2026-01-01T23:59:00Z",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "trade_id": "21",
                     "instrument": "USD_JPY",
                     "profile": 2,
@@ -76,6 +84,8 @@ class LogReportTests(unittest.TestCase):
                 {
                     "event": "performance.transaction.recorded",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "transaction_id": "11",
                     "instrument": "USD_JPY",
                     "profile": 2,
@@ -87,6 +97,8 @@ class LogReportTests(unittest.TestCase):
                 {
                     "event": "performance.transaction.recorded",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "transaction_id": "12",
                     "instrument": "USD_JPY",
                     "profile": 2,
@@ -104,6 +116,8 @@ class LogReportTests(unittest.TestCase):
                 {
                     "event": "performance.transaction.recorded",
                     "account_key": "account-a",
+                    "instance_id": "live",
+                    "environment": "live",
                     "transaction_id": "12",
                     "instrument": "USD_JPY",
                     "profile": 2,
@@ -123,6 +137,8 @@ class LogReportTests(unittest.TestCase):
         group = report["by_pair_profile"][0]
         self.assertEqual(report["unique_transactions"], 2)
         self.assertEqual(group["instrument"], "USD_JPY")
+        self.assertEqual(group["instance_id"], "live")
+        self.assertEqual(group["environment"], "live")
         self.assertEqual(group["profile"], 2)
         self.assertEqual(group["resolved_trades"], 1)
         self.assertEqual(group["net_after_costs"], 6.25)

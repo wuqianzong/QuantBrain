@@ -257,19 +257,20 @@ Open `http://127.0.0.1:8765`. Never open the HTML file as `file://`.
 
 The console has independent controls:
 
-1. **Allow practice orders**: master permission for P1/P2 broker mutations.
+1. **Allow new entries**: instance-local permission for new P1/P2 entries.
 2. **P1/P2 entry switch**: eligibility for that profile's new entries.
 3. **Pair order units/exit threshold scale**: independent, validated values with no portfolio-level scaling.
 4. **H3 shadow switch/polling**: orderless collection controls.
 
-A P1/P2 order requires the practice master switch, the profile entry switch,
+A P1/P2 order requires the instance entry switch, the profile entry switch,
 valid market criteria, and every frequency/exposure safeguard. Switches save
 immediately. **Run now** requests a cycle and never changes entry eligibility.
 
-The console displays the OANDA account alias, masked account ID, PRACTICE
-environment, currency, balance, NAV and exposure counts. It refuses to start
-against a live environment and binds only to loopback. The browser receives a
-short-lived local control token but never receives the OANDA API token.
+The console displays the OANDA account alias, masked account ID, environment,
+currency, balance, NAV and exposure counts. Demo and live run as isolated
+processes on separate ports and runtime directories. Both bind only to loopback.
+The browser receives a short-lived local control token but never receives the
+OANDA API token.
 
 ## One rule-worker cycle
 
@@ -282,7 +283,7 @@ The sequence in `OandaRuleBasedTrendTrader.run_once()` is:
 5. Evaluate the appropriate automatic exit family for every recognized trade.
 6. Evaluate enabled P1 and P2 entries.
 7. Enforce H4 frequency and OANDA non-hedging/exposure safeguards.
-8. Emit a dry-run action or submit the OANDA practice order.
+8. Emit a dry-run action or submit the OANDA order for this instance.
 9. Persist changed crossover/profit/exit state atomically.
 10. Log per-profile outcomes, risk-management counts, action reasons and cycle
     identity.
@@ -311,8 +312,9 @@ fields are redacted.
 
 ## Execution and safety invariants
 
-- The console is OANDA-practice-only; live is a hard configuration error.
-- Its master practice-execution state is persisted and audited.
+- Each process is fixed to one explicit OANDA environment and isolated runtime directory.
+- Live starts entry-disarmed and requires a server-side confirmation plus unit cap.
+- Its new-entry execution state is persisted and audited.
 - Execution permission changes occur only between complete strategy cycles.
 - OANDA client order IDs make restarted signal processing idempotent.
 - Non-hedging accounts allow only one open/pending exposure through this rule
@@ -322,8 +324,7 @@ fields are redacted.
 - Turning entry off never disables protection for an existing recognized
   position.
 - Do not run duplicate console/standalone strategy processes.
-- Fixed units are suitable for the current practice test, not a final
-  production portfolio-risk policy.
+- Live entry units cannot exceed the configured server-side cap.
 
 ## Verification evidence
 

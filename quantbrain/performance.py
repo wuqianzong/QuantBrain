@@ -46,6 +46,8 @@ class OandaPerformanceMonitor:
         state_path: str | Path,
         poll_seconds: float = 300.0,
         account_key: str = "default",
+        instance_id: str = "default",
+        environment: str = "practice",
         ledger_path: str | Path | None = None,
         bootstrap_transaction_id: str | None = None,
     ) -> None:
@@ -55,6 +57,8 @@ class OandaPerformanceMonitor:
         self.state_path = Path(state_path).expanduser().resolve()
         self.poll_seconds = poll_seconds
         self.account_key = account_key
+        self.instance_id = instance_id
+        self.environment = environment
         self.ledger_path = (
             Path(ledger_path).expanduser().resolve() if ledger_path is not None else None
         )
@@ -137,6 +141,8 @@ class OandaPerformanceMonitor:
             "event": "performance.account.snapshot",
             "timestamp": captured_at,
             "broker": self.broker.name,
+            "instance_id": self.instance_id,
+            "environment": self.environment,
             "account_key": self.account_key,
             "currency": account.get("currency"),
             "balance": _number(account.get("balance")),
@@ -282,6 +288,8 @@ class OandaPerformanceMonitor:
                 "event": "performance.transaction.recorded",
                 "timestamp": _utc_now(),
                 "broker": self.broker.name,
+                "instance_id": self.instance_id,
+                "environment": self.environment,
                 "account_key": self.account_key,
                 "transaction_id": transaction.get("id"),
                 "transaction_type": transaction.get("type"),
@@ -402,6 +410,8 @@ class OandaPerformanceMonitor:
                 "event": "performance.trade.snapshot",
                 "timestamp": captured_at,
                 "broker": self.broker.name,
+                "instance_id": self.instance_id,
+                "environment": self.environment,
                 "account_key": self.account_key,
                 "trade_id": trade_id,
                 "instrument": instrument,

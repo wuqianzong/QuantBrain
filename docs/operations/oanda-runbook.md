@@ -3,7 +3,7 @@
 ## Scope
 
 This runbook covers the direct OANDA service. It is designed for quiet,
-long-running practice operation with enough evidence to analyze strategy
+long-running demo and live operation with enough evidence to analyze strategy
 performance and reconstruct failures later.
 
 ## Preconditions
@@ -37,28 +37,31 @@ set +a
 
 ## Start and stop
 
-### Local practice strategy console
+### Isolated demo and live strategy consoles
 
-The local web console manages the migrated Profile 1/2 practice runtime and the
+The local web console manages the migrated Profile 1/2 runtime and the
 Profile 5 H3 orderless shadow collector from one screen. It displays the OANDA
 account alias, masked account ID, currency, balance, NAV, open trades, pending
 orders, execution mode, and the latest worker health.
 
-Load `.env`, then start it:
+Start demo with the existing `.env` or a dedicated `.env.demo`:
 
 ```bash
 set -a
 source .env
 set +a
-python -m quantbrain.services.control_console
+./Start\ QuantBrain\ Demo.command
 ```
 
-Open `http://127.0.0.1:8765`. The console binds only to a loopback address and
-refuses to start unless `OANDA_ENVIRONMENT=practice`. OANDA credentials remain
+Open `http://127.0.0.1:8765`. To run live at the same time, copy
+`config/quantbrain-live.env.example` to `.env.live`, add the live credentials,
+and run `Start QuantBrain Live.command`. Live defaults to port 8766 and
+`runtime/live/`. Both consoles bind only to loopback. OANDA credentials remain
 inside the Python service and are never returned to the browser.
 
-On macOS, you can instead double-click `Start QuantBrain Console.command` in
-the repository. Keep the Terminal window it opens running while using the
+On macOS, double-click `Start QuantBrain Demo.command` or
+`Start QuantBrain Live.command`. The old `Start QuantBrain Console.command`
+remains a demo shortcut. Keep each Terminal window running while using its
 console. Do not open `quantbrain/console_static/index.html` itself: that creates
 a browser `file://` page, which cannot connect to the protected API. If the
 static file is opened accidentally, it displays these launch instructions and
@@ -66,14 +69,14 @@ does not issue API requests.
 
 The available controls are:
 
-- P1/P2 OANDA account: choose the authorized practice account used by the
+- P1/P2 OANDA account: choose an account authorized by that instance's token and endpoint for the
   shared rule worker. The menu shows each subaccount's alias, home currency,
   masked ID, and availability.
 - Profile 1 and Profile 2: portfolio-wide switches enable or disable new
   entries; each pair/profile independently sets exact order units and exit
   threshold scale.
-- Practice execution: independently allow or block broker orders for every
-  enabled rule strategy. This master switch is always visible beside the
+- Entry execution: independently allow or block new broker entries for every
+  enabled rule strategy. This switch is always visible beside the
   execution-mode status.
 - Profile 5 H3 shadow: enable or disable paper tracking and set its polling
   interval.
@@ -85,14 +88,15 @@ entry orders. Any already-open position continues to receive its `73834` or
 `63834` exit management; disabling entries must never abandon protective risk
 management.
 
-Controls persist in `logs/strategy_control.json`. Every change is appended to
-`logs/strategy_control.audit.jsonl`. Neither file contains credentials. The
+Demo controls persist in `logs/strategy_control.json`; live controls default to
+`runtime/live/strategy_control.json`. Every change is appended to the matching
+audit journal. Neither file contains credentials. The
 first start defaults every entry strategy to off, so review the displayed
 account before enabling one.
 
 Changing the P1/P2 account requires the currently assigned account to have no
 open trades and no pending orders. A successful change automatically disables
-practice execution and selects an account-specific strategy state file. This
+new entries and selects an account-specific strategy state file. This
 keeps exit state, MACD crossover history, and frequency controls isolated
 between subaccounts. P1 and P2 cannot be assigned to different accounts because
 their combined portfolio contract enforces one managed position per pair.
@@ -104,12 +108,11 @@ subaccount, replace `OANDA_API_TOKEN` in `.env`, and restart the console. Never
 paste or commit the token. Confirm that the new account appears as connected
 before selecting it or enabling practice orders.
 
-The console starts with practice execution off and controls it through the
-audited **Allow practice orders** switch. `QB_ENABLE_ORDER_SUBMISSION` still
-controls standalone services but is intentionally ignored by the console so
-its displayed state is authoritative. Enabling the browser switch can place
-orders only in the displayed practice account; a live environment remains a
-hard startup error.
+The audited **Allow new entries** switch does not disable protective exit
+management. A live process starts with entries off on every restart. It can
+enable them only when `.env.live` contains the exact server-side confirmation,
+the live allow flag, and a positive maximum-order-unit cap documented in
+[Dual OANDA console instances](../architecture/dual-oanda-console-instances.md).
 
 Strategy switches save immediately when clicked. Each pair editor saves its
 own parameters with **Save pair parameters**. Each card reports two independent states,
@@ -140,12 +143,12 @@ strategy evaluation is still running. The same health fields are available in
 failure because a trading cycle can remain healthy while its performance
 evidence is incomplete.
 
-P1/P2 forward evidence is appended to
-`logs/oanda_forward_ledger.jsonl`. On the first run for each subaccount, the
+P1/P2 forward evidence is appended to the instance's
+`oanda_forward_ledger.jsonl`. On the first run for each subaccount, the
 monitor backfills available OANDA transactions from transaction ID 1. Thereafter
 it stores the last transaction ID and open-trade attribution in an
 account-specific `oanda_performance_state*.json` file. Account identifiers in
-the ledger are one-way hashes; API tokens and raw account IDs are never stored.
+the ledger are collision-safe one-way hashes; API tokens and raw account IDs are never stored.
 Switching subaccounts selects the matching state automatically, so USD and SGD
 histories cannot advance one another's transaction cursor.
 
@@ -167,14 +170,15 @@ python -m quantbrain.services.log_report
 Use `--compact` for machine-readable one-line JSON or `--forward-ledger PATH`
 to inspect a copied ledger. The report deduplicates transaction IDs after an
 interrupted write, separates results by hashed account, pair and P1/P2 profile,
-and reports net P/L after recorded costs, profit factor, win rate, realized
+and reports the instance and environment along with net P/L after recorded costs, profit factor, win rate, realized
 drawdown, entry slippage, observed open-trade adverse/favorable excursion,
 parameter hashes and the largest monitoring gap. See
 [P1/P2 forward-performance ledger and release review](../architecture/p1p2-forward-performance-ledger.md)
 for the schema and the evidence required before enabling a real account.
 
-Run either this console or the standalone Profile 1/2 and H3 service commands,
-not both at the same time. The console is itself the strategy supervisor;
+Run at most one console or standalone Profile 1/2 service for each account.
+Demo and live consoles may run together because their accounts, ports, state,
+locks and logs are isolated. The console is itself the strategy supervisor;
 starting duplicate loops would waste API calls and make operational diagnosis
 needlessly ambiguous.
 

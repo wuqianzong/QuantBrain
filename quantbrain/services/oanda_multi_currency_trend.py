@@ -91,6 +91,13 @@ class OandaMultiCurrencyTrendTrader:
                 pair_controls[2]["exit_threshold_scale"],
             )
 
+    def apply_entry_submission(self, enabled: bool) -> None:
+        self.settings = replace(self.settings, entry_submission_enabled=enabled)
+        for trader in self.traders.values():
+            trader.settings = replace(
+                trader.settings, entry_submission_enabled=enabled
+            )
+
     def apply_pair_profile_controls(
         self, pair_profiles: Mapping[str, Mapping[str, Any]]
     ) -> None:

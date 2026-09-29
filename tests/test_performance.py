@@ -147,6 +147,8 @@ class PerformanceMonitorTests(unittest.TestCase):
                 state_path=Path(directory) / "state.json",
                 ledger_path=ledger_path,
                 account_key="account-abc",
+                instance_id="demo",
+                environment="practice",
                 bootstrap_transaction_id="1",
             )
             context = {
@@ -187,6 +189,8 @@ class PerformanceMonitorTests(unittest.TestCase):
 
         self.assertEqual(broker.since_id, "1")
         self.assertEqual(records[0]["profile"], 2)
+        self.assertEqual(records[0]["instance_id"], "demo")
+        self.assertEqual(records[0]["environment"], "practice")
         self.assertEqual(records[0]["side"], "SELL")
         self.assertEqual(records[0]["entry_time"], "2026-01-01T00:00:00Z")
         self.assertEqual(records[0]["entry_price"], 156.01)

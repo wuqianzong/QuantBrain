@@ -1,9 +1,10 @@
-"""Local web console for controlling QuantBrain on an OANDA practice account."""
+"""Local web console for one isolated QuantBrain OANDA execution instance."""
 
 from __future__ import annotations
 
 import argparse
 from collections import deque
+import fcntl
 import hashlib
 import html
 import ipaddress
@@ -23,7 +24,12 @@ from urllib.parse import urlparse
 
 from quantbrain.brokers.oanda import OandaBroker, OandaConfig
 from quantbrain.control import STRATEGY_IDS, StrategyControlStore
-from quantbrain.observability import configure_logging, log_event, logging_settings_from_environment
+from quantbrain.observability import (
+    configure_logging,
+    log_event,
+    logging_settings_from_environment,
+    set_static_log_context,
+)
 from quantbrain.performance import OandaPerformanceMonitor
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings, OandaH3ShadowTrader
 from quantbrain.services.oanda_multi_currency_trend import OandaMultiCurrencyTrendTrader
@@ -63,10 +69,12 @@ def _account_state_path(path: Path, account_id: str, default_account_id: str) ->
     return path.with_name(f"{path.stem}.{suffix}{path.suffix}")
 
 
-def _account_key(account_id: str) -> str:
+def _account_key(environment: str, account_id: str) -> str:
     """Stable non-reversible identifier for account-scoped performance records."""
 
-    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:16]
+    # Preserve existing practice-ledger identity while namespacing live accounts.
+    identity = account_id if environment == "practice" else f"{environment}:{account_id}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass
@@ -80,7 +88,7 @@ class WorkerStatus:
 
 
 class PracticeStrategySupervisor:
-    """Run console-managed strategies without ever accepting a live broker."""
+    """Run one environment/account instance with isolated control and state."""
 
     def __init__(
         self,
@@ -94,12 +102,23 @@ class PracticeStrategySupervisor:
         forward_ledger_path: str | Path | None = None,
         performance_poll_seconds: float = 300.0,
         performance_bootstrap_transaction_id: str | None = "1",
+        instance_id: str = "practice",
+        live_trading_allowed: bool = False,
+        maximum_order_units: float | None = None,
     ) -> None:
-        if broker.config.environment != "practice" or shadow_broker.config.environment != "practice":
-            raise ValueError("the control console only supports OANDA practice accounts")
+        if broker.config.environment != shadow_broker.config.environment:
+            raise ValueError("rule and shadow brokers must use the same environment")
         if shadow_broker.config.allow_order_submission:
             raise ValueError("the H3 shadow broker must not allow orders")
+        if not instance_id or not all(
+            character.isalnum() or character in {"-", "_"} for character in instance_id
+        ):
+            raise ValueError("instance_id may contain only letters, numbers, '-' and '_'")
         self.broker = broker
+        self.instance_id = instance_id
+        self.environment = broker.config.environment
+        self.live_trading_allowed = bool(live_trading_allowed)
+        self.maximum_order_units = maximum_order_units
         self.store = store
         self._base_rule_settings = rule_settings
         self._base_shadow_settings = shadow_settings
@@ -117,9 +136,16 @@ class PracticeStrategySupervisor:
         configured = self.store.configure_account_assignments(
             self._default_rule_account_id
         )
+        if self.environment == "live" and configured["practice_execution_enabled"]:
+            configured = self.store.set_practice_execution(
+                False, actor="live-startup-disarm"
+            )
         selected_account = configured["account_assignments"]["rule_based"]
         self.broker.config = replace(self.broker.config, account_id=selected_account)
-        self._rule_trader = self._build_rule_trader(selected_account)
+        persisted_execution = bool(configured["practice_execution_enabled"])
+        self._rule_trader = self._build_rule_trader(
+            selected_account, entry_submission_enabled=persisted_execution
+        )
         self._performance_monitor = self._build_performance_monitor(selected_account)
         self.store.configure_rule_pairs(self._pair_control_defaults())
         self._shadow_trader = OandaH3ShadowTrader(shadow_broker, shadow_settings)
@@ -137,12 +163,19 @@ class PracticeStrategySupervisor:
         self._activity: deque[dict[str, Any]] = deque(maxlen=100)
         self._account_cache: tuple[float, dict[str, Any]] | None = None
         self._accounts_cache: tuple[float, list[dict[str, Any]]] | None = None
-        persisted_execution = bool(self.store.load()["practice_execution_enabled"])
+        # The broker write path remains available for protective exit management.
+        # The independent setting on each rule trader gates new entries only.
         self.broker.config = replace(
-            self.broker.config, allow_order_submission=persisted_execution
+            self.broker.config, allow_order_submission=True
         )
 
-    def _build_rule_trader(self, account_id: str):
+    def _build_rule_trader(
+        self, account_id: str, *, entry_submission_enabled: bool | None = None
+    ):
+        if entry_submission_enabled is None:
+            entry_submission_enabled = bool(
+                self.store.load()["practice_execution_enabled"]
+            )
         settings = replace(
             self._base_rule_settings,
             state_path=_account_state_path(
@@ -150,6 +183,8 @@ class PracticeStrategySupervisor:
                 account_id,
                 self._default_rule_account_id,
             ),
+            entry_submission_enabled=entry_submission_enabled,
+            maximum_order_units=self.maximum_order_units,
         )
         if self._rule_portfolio is not None:
             return OandaMultiCurrencyTrendTrader(
@@ -166,7 +201,9 @@ class PracticeStrategySupervisor:
                 self._default_rule_account_id,
             ),
             poll_seconds=self._performance_poll_seconds,
-            account_key=_account_key(account_id),
+            account_key=_account_key(self.environment, account_id),
+            instance_id=self.instance_id,
+            environment=self.environment,
             ledger_path=self._forward_ledger_path,
             bootstrap_transaction_id=self._performance_bootstrap_transaction_id,
         )
@@ -218,21 +255,33 @@ class PracticeStrategySupervisor:
         self._wake.set()
 
     def set_practice_execution(self, enabled: bool) -> dict[str, Any]:
-        """Change execution only between complete strategy cycles."""
+        """Change new-entry execution only between complete strategy cycles."""
+
+        if self.environment == "live" and enabled and not self.live_trading_allowed:
+            raise ValueError(
+                "live entries are locked; set the server-side live trading guard "
+                "and restart this instance"
+            )
 
         with self._cycle_lock:
             state = self.store.set_practice_execution(enabled)
-            self.broker.config = replace(
-                self.broker.config, allow_order_submission=enabled
-            )
+            if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
+                self._rule_trader.apply_entry_submission(enabled)
+            else:
+                self._rule_trader.settings = replace(
+                    self._rule_trader.settings,
+                    entry_submission_enabled=enabled,
+                )
             with self._lock:
                 self._account_cache = None
         self._wake.set()
         self.record_activity(
             "control",
             "WARNING" if enabled else "INFO",
-            "Practice execution enabled" if enabled else "Practice execution disabled",
-            {"enabled": enabled},
+            f"{self.environment.title()} new entries enabled"
+            if enabled
+            else f"{self.environment.title()} new entries disabled; exits remain active",
+            {"enabled": enabled, "environment": self.environment},
         )
         return state
 
@@ -271,6 +320,9 @@ class PracticeStrategySupervisor:
 
     def account_status(self, *, maximum_age: float = 10.0) -> dict[str, Any]:
         now = time.monotonic()
+        entry_execution_enabled = bool(
+            self.store.load()["practice_execution_enabled"]
+        )
         with self._lock:
             if self._account_cache and now - self._account_cache[0] < maximum_age:
                 return dict(self._account_cache[1])
@@ -279,9 +331,9 @@ class PracticeStrategySupervisor:
                 summary = self.broker.get_account_summary()
                 payload = {
                     "connected": True,
-                    "name": str(summary.get("alias") or "Unnamed OANDA practice account"),
+                    "name": str(summary.get("alias") or "Unnamed OANDA account"),
                     "account_id": _masked_account_id(self.broker.config.account_id),
-                    "environment": "PRACTICE",
+                    "environment": self.environment.upper(),
                     "currency": summary.get("currency"),
                     "balance": summary.get("balance"),
                     "nav": summary.get("NAV"),
@@ -289,16 +341,16 @@ class PracticeStrategySupervisor:
                     "open_trade_count": summary.get("openTradeCount"),
                     "pending_order_count": summary.get("pendingOrderCount"),
                     "hedging_enabled": summary.get("hedgingEnabled"),
-                    "orders_enabled": self.broker.config.allow_order_submission,
+                    "orders_enabled": entry_execution_enabled,
                     "checked_at": _utc_now(),
                 }
             except Exception as exc:
                 payload = {
                     "connected": False,
-                    "name": "OANDA practice account unavailable",
+                    "name": f"OANDA {self.environment} account unavailable",
                     "account_id": _masked_account_id(self.broker.config.account_id),
-                    "environment": "PRACTICE",
-                    "orders_enabled": self.broker.config.allow_order_submission,
+                    "environment": self.environment.upper(),
+                    "orders_enabled": entry_execution_enabled,
                     "error": str(exc),
                     "checked_at": _utc_now(),
                 }
@@ -391,11 +443,13 @@ class PracticeStrategySupervisor:
                 )
             previous = self.broker.config
             self.broker.config = replace(
-                previous, account_id=account_id, allow_order_submission=False
+                previous, account_id=account_id, allow_order_submission=True
             )
             try:
                 self.broker.get_account_summary()
-                trader = self._build_rule_trader(account_id)
+                trader = self._build_rule_trader(
+                    account_id, entry_submission_enabled=False
+                )
             except Exception:
                 self.broker.config = previous
                 raise
@@ -408,7 +462,7 @@ class PracticeStrategySupervisor:
             self.record_activity(
                 "control",
                 "WARNING",
-                "P1/P2 account changed; practice execution was turned off.",
+                f"P1/P2 {self.environment} account changed; new entries were turned off.",
                 {"account_id": _masked_account_id(account_id)},
             )
             return state
@@ -449,6 +503,13 @@ class PracticeStrategySupervisor:
             workers = {name: asdict(status) for name, status in self._statuses.items()}
             activity = list(reversed(self._activity))[:40]
         return {
+            "instance": {
+                "instance_id": self.instance_id,
+                "environment": self.environment,
+                "live": self.environment == "live",
+                "live_trading_allowed": self.live_trading_allowed,
+                "maximum_order_units": self.maximum_order_units,
+            },
             "account": self.account_status(),
             "accounts": {
                 "rule_based": self.authorized_accounts(),
@@ -461,7 +522,13 @@ class PracticeStrategySupervisor:
             "rule_pairs": self.rule_pair_status(),
             "performance_monitor": self.performance_monitor_status(),
             "safety": {
-                "practice_only": True,
+                "practice_only": self.environment == "practice",
+                "live_instance": self.environment == "live",
+                "live_trading_allowed": self.live_trading_allowed,
+                "maximum_order_units": self.maximum_order_units,
+                "entry_execution_enabled": bool(
+                    control["practice_execution_enabled"]
+                ),
                 "disabled_rule_strategy_behavior": (
                     "New entries stop; existing positions keep their protective exit management."
                 ),
@@ -472,6 +539,8 @@ class PracticeStrategySupervisor:
     def performance_monitor_status(self) -> dict[str, Any]:
         monitor = self._performance_monitor
         return {
+            "instance_id": self.instance_id,
+            "environment": self.environment,
             "account_key": monitor.account_key,
             "last_capture_at": monitor.last_capture_at,
             "last_transaction_id": monitor.state.last_transaction_id,
@@ -1077,17 +1146,80 @@ def _required_environment(name: str) -> str:
     return value
 
 
+def _enabled(name: str, default: str = "false") -> bool:
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _runtime_path(environment_name: str, filename: str) -> Path:
+    configured = os.getenv(environment_name, "").strip()
+    if configured:
+        return Path(configured)
+    root = Path(
+        os.getenv("QB_RUNTIME_DIR", os.getenv("QB_LOG_DIR", "logs")).strip()
+    )
+    return root / filename
+
+
+class _InstanceLock:
+    def __init__(self, path: Path) -> None:
+        self.path = path.expanduser().resolve()
+        self.handle = None
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = self.path.open("a+", encoding="utf-8")
+        try:
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            self.handle.close()
+            self.handle = None
+            raise ValueError(
+                f"another console instance owns {self.path}"
+            ) from exc
+        self.handle.seek(0)
+        self.handle.truncate()
+        self.handle.write(str(os.getpid()))
+        self.handle.flush()
+        os.fchmod(self.handle.fileno(), 0o600)
+
+    def close(self) -> None:
+        if self.handle is not None:
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+            self.handle.close()
+            self.handle = None
+
+
 def build_application() -> ConsoleApplication:
     environment = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
-    if environment != "practice":
-        raise ValueError("the strategy console refuses to start unless OANDA_ENVIRONMENT=practice")
+    if environment not in {"practice", "live"}:
+        raise ValueError("OANDA_ENVIRONMENT must be practice or live")
+    instance_id = os.getenv(
+        "QB_INSTANCE_ID", "demo" if environment == "practice" else "live"
+    ).strip()
+    live_trading_allowed = (
+        environment == "live"
+        and _enabled("QB_LIVE_TRADING_ALLOWED")
+        and os.getenv("QB_LIVE_TRADING_CONFIRMATION", "").strip()
+        == "I_UNDERSTAND_LIVE_ORDERS"
+    )
+    maximum_order_units_text = os.getenv(
+        "QB_LIVE_MAX_ORDER_UNITS" if environment == "live" else "QB_MAX_ORDER_UNITS",
+        "",
+    ).strip()
+    maximum_order_units = (
+        float(maximum_order_units_text) if maximum_order_units_text else None
+    )
+    if live_trading_allowed and maximum_order_units is None:
+        raise ValueError(
+            "QB_LIVE_MAX_ORDER_UNITS is required when live entry trading is allowed"
+        )
     account_id = _required_environment("OANDA_ACCOUNT_ID")
     token = _required_environment("OANDA_API_TOKEN")
     timeout = float(os.getenv("QB_OANDA_TIMEOUT_SECONDS", "15"))
-    broker = OandaBroker(OandaConfig(account_id, token, "practice", False, timeout))
-    shadow_broker = OandaBroker(OandaConfig(account_id, token, "practice", False, timeout))
+    broker = OandaBroker(OandaConfig(account_id, token, environment, True, timeout))
+    shadow_broker = OandaBroker(OandaConfig(account_id, token, environment, False, timeout))
     store = StrategyControlStore(
-        os.getenv("QB_CONSOLE_STATE_PATH", "logs/strategy_control.json")
+        _runtime_path("QB_CONSOLE_STATE_PATH", "strategy_control.json")
     )
     rule_settings = RuleBasedOandaSettings(
         instrument=os.getenv("QB_RULE_INSTRUMENT", "EUR_USD").strip(),
@@ -1101,8 +1233,9 @@ def build_application() -> ConsoleApplication:
         candle_count=int(os.getenv("QB_RULE_CANDLE_COUNT", "1500")),
         candle_price=os.getenv("QB_RULE_CANDLE_PRICE", "B").strip().upper(),
         poll_seconds=float(os.getenv("QB_RULE_POLL_SECONDS", "60")),
-        state_path=Path(os.getenv("QB_RULE_STATE_PATH", "logs/oanda_rule_based_state.json")),
+        state_path=_runtime_path("QB_RULE_STATE_PATH", "oanda_rule_based_state.json"),
         enabled_profiles=(),
+        entry_submission_enabled=False,
     )
     shadow_settings = OandaH3ShadowSettings(
         candle_count=int(os.getenv("QB_H3_SHADOW_CANDLE_COUNT", "5000")),
@@ -1110,7 +1243,7 @@ def build_application() -> ConsoleApplication:
         poll_seconds=float(os.getenv("QB_H3_SHADOW_POLL_SECONDS", "300")),
         maximum_signal_lateness_seconds=float(os.getenv("QB_H3_SHADOW_MAX_SIGNAL_LATENESS_SECONDS", "600")),
         maximum_coverage_gap_seconds=float(os.getenv("QB_H3_SHADOW_MAX_COVERAGE_GAP_SECONDS", "900")),
-        state_path=Path(os.getenv("QB_H3_SHADOW_STATE_PATH", "logs/oanda_h3_shadow_state.json")),
+        state_path=_runtime_path("QB_H3_SHADOW_STATE_PATH", "oanda_h3_shadow_state.json"),
     )
     pair_config_path = os.getenv("QB_RULE_PAIR_CONFIG_PATH", "").strip()
     rule_portfolio = (
@@ -1126,11 +1259,11 @@ def build_application() -> ConsoleApplication:
             rule_portfolio,
             performance_state_path=os.getenv(
                 "QB_PERFORMANCE_STATE_PATH",
-                str(Path(os.getenv("QB_LOG_DIR", "logs")) / "oanda_performance_state.json"),
+                str(_runtime_path("QB_PERFORMANCE_STATE_PATH", "oanda_performance_state.json")),
             ),
             forward_ledger_path=os.getenv(
                 "QB_FORWARD_LEDGER_PATH",
-                str(Path(os.getenv("QB_LOG_DIR", "logs")) / "oanda_forward_ledger.jsonl"),
+                str(_runtime_path("QB_FORWARD_LEDGER_PATH", "oanda_forward_ledger.jsonl")),
             ),
             performance_poll_seconds=float(
                 os.getenv("QB_PERFORMANCE_POLL_SECONDS", "300")
@@ -1139,6 +1272,9 @@ def build_application() -> ConsoleApplication:
                 os.getenv("QB_PERFORMANCE_BOOTSTRAP_TRANSACTION_ID", "1").strip()
                 or None
             ),
+            instance_id=instance_id,
+            live_trading_allowed=live_trading_allowed,
+            maximum_order_units=maximum_order_units,
         )
     )
 
@@ -1151,7 +1287,7 @@ def _validate_loopback(host: str) -> None:
             return
     except ValueError:
         pass
-    raise ValueError("the practice console may bind only to localhost/loopback")
+    raise ValueError("the strategy console may bind only to localhost/loopback")
 
 
 def main() -> int:
@@ -1159,13 +1295,23 @@ def main() -> int:
     parser.add_argument("--host", default=os.getenv("QB_CONSOLE_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("QB_CONSOLE_PORT", "8765")))
     args = parser.parse_args()
+    environment = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
+    instance_id = os.getenv(
+        "QB_INSTANCE_ID", "demo" if environment == "practice" else "live"
+    ).strip()
+    set_static_log_context(instance_id=instance_id, environment=environment)
     configure_logging(**logging_settings_from_environment())
+    instance_lock = _InstanceLock(
+        _runtime_path("QB_INSTANCE_LOCK_PATH", "control_console.lock")
+    )
     try:
         _validate_loopback(args.host)
+        instance_lock.acquire()
         application = build_application()
         server = ThreadingHTTPServer((args.host, args.port), make_handler(application))
     except (OSError, TypeError, ValueError) as exc:
         log_event(LOGGER, logging.ERROR, "console.configuration.failed", error=str(exc))
+        instance_lock.close()
         return 2
     application.supervisor.start()
     log_event(
@@ -1173,10 +1319,17 @@ def main() -> int:
         logging.INFO,
         "console.started",
         url=f"http://{args.host}:{args.port}",
-        environment="practice",
-        order_submission_enabled=application.supervisor.broker.config.allow_order_submission,
+        instance_id=application.supervisor.instance_id,
+        environment=application.supervisor.environment,
+        entry_submission_enabled=application.supervisor.store.load()[
+            "practice_execution_enabled"
+        ],
+        protective_order_management_enabled=True,
     )
-    print(f"QuantBrain practice console: http://{args.host}:{args.port}")
+    print(
+        f"QuantBrain {application.supervisor.environment} console "
+        f"({application.supervisor.instance_id}): http://{args.host}:{args.port}"
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1184,6 +1337,7 @@ def main() -> int:
     finally:
         server.server_close()
         application.supervisor.stop()
+        instance_lock.close()
     return 0
 
 

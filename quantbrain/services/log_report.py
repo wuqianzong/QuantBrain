@@ -209,6 +209,8 @@ def analyze_forward_ledger(records: Iterable[Mapping[str, Any]]) -> dict[str, An
         breakdown.append(
             {
                 "account_key": account_key,
+                "instance_id": str(items[0].get("instance_id") or "legacy"),
+                "environment": str(items[0].get("environment") or "unknown"),
                 "instrument": instrument,
                 "profile": profile,
                 "transactions": len(items),
@@ -259,6 +261,8 @@ def analyze_forward_ledger(records: Iterable[Mapping[str, Any]]) -> dict[str, An
                 field: value.get(field)
                 for field in (
                     "timestamp",
+                    "instance_id",
+                    "environment",
                     "currency",
                     "balance",
                     "nav",

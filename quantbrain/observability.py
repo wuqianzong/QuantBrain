@@ -16,6 +16,7 @@ from typing import Any, Mapping
 _RESERVED_RECORD_FIELDS = set(logging.makeLogRecord({}).__dict__)
 _SENSITIVE_FRAGMENTS = ("authorization", "password", "secret", "token", "api_key", "apikey")
 _LOG_CONTEXT: ContextVar[dict[str, Any]] = ContextVar("quantbrain_log_context", default={})
+_STATIC_LOG_CONTEXT: dict[str, Any] = {}
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -31,6 +32,7 @@ class JsonLogFormatter(logging.Formatter):
             "logger": record.name,
             "event": event,
         }
+        payload.update(_sanitize(_STATIC_LOG_CONTEXT))
         message = record.getMessage()
         if message and message != event:
             payload["message"] = message
@@ -107,6 +109,13 @@ def set_log_context(**context: Any) -> Token[dict[str, Any]]:
 
 def reset_log_context(token: Token[dict[str, Any]]) -> None:
     _LOG_CONTEXT.reset(token)
+
+
+def set_static_log_context(**context: Any) -> None:
+    """Add process-wide fields to records emitted from every worker thread."""
+
+    _STATIC_LOG_CONTEXT.clear()
+    _STATIC_LOG_CONTEXT.update(context)
 
 
 def logging_settings_from_environment() -> dict[str, Any]:

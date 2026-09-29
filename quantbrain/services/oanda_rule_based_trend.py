@@ -83,6 +83,8 @@ class RuleBasedOandaSettings:
     profile_1_exit_threshold_scale: float | None = None
     profile_2_exit_threshold_scale: float | None = None
     namespace_instrument_client_ids: bool = False
+    entry_submission_enabled: bool = True
+    maximum_order_units: float | None = None
 
     def __post_init__(self) -> None:
         if not self.instrument or self.units <= 0 or self.exit_threshold_scale <= 0:
@@ -93,6 +95,8 @@ class RuleBasedOandaSettings:
             raise ValueError("candle_price must be M, B, or A")
         if self.poll_seconds <= 0:
             raise ValueError("poll_seconds must be positive")
+        if self.maximum_order_units is not None and self.maximum_order_units <= 0:
+            raise ValueError("maximum_order_units must be positive when configured")
         if len(set(self.enabled_profiles)) != len(self.enabled_profiles) or any(
             profile not in {1, 2} for profile in self.enabled_profiles
         ):
@@ -295,6 +299,13 @@ class OandaRuleBasedTrendTrader:
                 continue
             action = self._submit_entry(decision, h4_bar)
             actions.append(action)
+            if action.get("execution_block_reason"):
+                entry_results[key] = {
+                    "status": "ENTRY_BLOCKED",
+                    "reason": action["execution_block_reason"],
+                    "side": decision.side.value,
+                }
+                continue
             entry_results[key] = {
                 "status": "ENTRY_ACTION_CREATED",
                 "side": decision.side.value,
@@ -609,7 +620,21 @@ class OandaRuleBasedTrendTrader:
             "signal_h4_bar": h4_bar,
             "signal_reason": decision.reason,
         }
-        if self.broker.config.allow_order_submission:
+        maximum_units = self.settings.maximum_order_units
+        if maximum_units is not None and intent.units > maximum_units:
+            action.update(
+                {
+                    "dry_run": True,
+                    "accepted": False,
+                    "execution_block_reason": "maximum_order_units_exceeded",
+                    "maximum_order_units": maximum_units,
+                }
+            )
+            return action
+        if (
+            self.broker.config.allow_order_submission
+            and self.settings.entry_submission_enabled
+        ):
             execution = self.broker.submit_order(intent)
             action.update({"accepted": execution.accepted, "broker_order_id": execution.broker_order_id})
         else:

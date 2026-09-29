@@ -115,6 +115,35 @@ class OandaRuleBasedTrendTests(unittest.TestCase):
         self.assertEqual(submitted[0].units, 1000)
         self.assertEqual(trader.settings.exit_scale_for_profile(1), 0.75)
 
+    def test_entry_above_server_unit_cap_is_blocked_before_broker_submission(self) -> None:
+        broker = FakeRuleBroker()
+        broker.config = SimpleNamespace(allow_order_submission=True)
+        submitted = []
+        broker.submit_order = lambda intent: submitted.append(intent)  # type: ignore[method-assign]
+        trader = OandaRuleBasedTrendTrader(
+            broker,
+            RuleBasedOandaSettings(units=1500, maximum_order_units=1000),
+        )
+        decision = RuleBasedEntryDecision(
+            profile=1,
+            strategy_id="rule_profile_1_uptrend",
+            side=OrderSide.BUY,
+            order_type=EntryOrderType.MARKET,
+            entry_price=1.1,
+            stop_loss=1.09,
+            take_profit=1.12,
+            legacy_magic=73834,
+            exit_magic_prefix="73834",
+            expiration_minutes=60,
+            reason="test",
+        )
+
+        action = trader._submit_entry(decision, "2026-09-28T00:00:00Z")
+
+        self.assertEqual(submitted, [])
+        self.assertEqual(action["execution_block_reason"], "maximum_order_units_exceeded")
+        self.assertFalse(action["accepted"])
+
     def test_trade_identity_round_trips_legacy_magic(self) -> None:
         trade = {"id": "7", "clientExtensions": {"comment": "QuantBrain|m=73834|p=1"}}
         self.assertEqual(_trade_identity(trade), ("7", 73834))

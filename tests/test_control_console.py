@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import unittest
 from dataclasses import fields, replace
+import os
 from pathlib import Path
+from unittest.mock import patch
 
 from quantbrain.brokers.oanda import OandaConfig
 from quantbrain.control import StrategyControlStore
@@ -12,8 +15,11 @@ from quantbrain.services.control_console import (
     PracticeStrategySupervisor,
     STATIC_DIR,
     _account_state_path,
+    _account_key,
     _masked_account_id,
+    _InstanceLock,
     _validate_loopback,
+    build_application,
 )
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings
 from quantbrain.services.oanda_rule_based_trend import RuleBasedOandaSettings
@@ -24,11 +30,11 @@ from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 class FakeBroker:
     name = "oanda"
 
-    def __init__(self, allow_orders: bool) -> None:
+    def __init__(self, allow_orders: bool, environment: str = "practice") -> None:
         self.config = OandaConfig(
             account_id="001-999-1234567-001",
             api_token="not-a-real-token",
-            environment="practice",
+            environment=environment,
             allow_order_submission=allow_orders,
         )
 
@@ -183,6 +189,12 @@ class ControlConsoleTests(unittest.TestCase):
     def test_account_mask_never_returns_long_identifier(self) -> None:
         self.assertEqual(_masked_account_id("123456789"), "••••6789")
 
+    def test_live_account_key_is_separate_without_changing_legacy_practice_key(self) -> None:
+        account_id = "001-999-1234567-001"
+        legacy = hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:16]
+        self.assertEqual(_account_key("practice", account_id), legacy)
+        self.assertNotEqual(_account_key("live", account_id), legacy)
+
     def test_subaccount_state_path_is_isolated(self) -> None:
         base = Path("logs/oanda_rule_based_state.json")
         self.assertEqual(_account_state_path(base, "primary", "primary"), base)
@@ -207,13 +219,97 @@ class ControlConsoleTests(unittest.TestCase):
             state = supervisor.set_rule_account("001-999-1234567-002")
 
         self.assertEqual(broker.config.account_id, "001-999-1234567-002")
-        self.assertFalse(broker.config.allow_order_submission)
+        # Broker writes stay available for protective exits; only entries are off.
+        self.assertTrue(broker.config.allow_order_submission)
         self.assertFalse(state["practice_execution_enabled"])
+        self.assertFalse(supervisor._rule_trader.settings.entry_submission_enabled)
         self.assertEqual(
             state["account_assignments"]["rule_based"],
             "001-999-1234567-002",
         )
         self.assertNotEqual(supervisor._rule_trader.settings.state_path, settings.state_path)
+
+    def test_live_instance_starts_disarmed_and_rejects_entry_enable_without_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = StrategyControlStore(Path(directory) / "control.json")
+            store.set_practice_execution(True)
+            broker = FakeBroker(True, "live")
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False, "live"),  # type: ignore[arg-type]
+                store,
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+                instance_id="live",
+            )
+            status = supervisor.public_status()
+            with self.assertRaisesRegex(ValueError, "live entries are locked"):
+                supervisor.set_practice_execution(True)
+
+        self.assertFalse(status["control"]["practice_execution_enabled"])
+        self.assertTrue(broker.config.allow_order_submission)
+        self.assertFalse(supervisor._rule_trader.settings.entry_submission_enabled)
+        self.assertTrue(status["instance"]["live"])
+
+    def test_live_guard_allows_entries_and_propagates_unit_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(True, "live"),  # type: ignore[arg-type]
+                FakeBroker(False, "live"),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+                instance_id="live",
+                live_trading_allowed=True,
+                maximum_order_units=1000,
+            )
+            state = supervisor.set_practice_execution(True)
+
+        self.assertTrue(state["practice_execution_enabled"])
+        self.assertTrue(supervisor._rule_trader.settings.entry_submission_enabled)
+        self.assertEqual(supervisor._rule_trader.settings.maximum_order_units, 1000)
+
+    def test_instance_lock_prevents_duplicate_process_for_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "console.lock"
+            first, second = _InstanceLock(path), _InstanceLock(path)
+            first.acquire()
+            try:
+                with self.assertRaisesRegex(ValueError, "another console instance"):
+                    second.acquire()
+            finally:
+                first.close()
+
+    def test_live_application_uses_isolated_runtime_and_starts_entry_disarmed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {
+                "OANDA_ACCOUNT_ID": "live-account",
+                "OANDA_API_TOKEN": "live-token",
+                "OANDA_ENVIRONMENT": "live",
+                "QB_INSTANCE_ID": "live-test",
+                "QB_RUNTIME_DIR": directory,
+                "QB_LOG_DIR": directory,
+            }
+            with patch.dict(os.environ, environment, clear=True):
+                app = build_application()
+                control = app.supervisor.store.load()
+
+        self.assertEqual(app.supervisor.environment, "live")
+        self.assertFalse(app.supervisor.live_trading_allowed)
+        self.assertFalse(control["practice_execution_enabled"])
+        self.assertEqual(app.supervisor.store.path.parent, Path(directory))
+
+    def test_live_application_requires_unit_cap_before_server_guard_can_arm(self) -> None:
+        environment = {
+            "OANDA_ACCOUNT_ID": "live-account",
+            "OANDA_API_TOKEN": "live-token",
+            "OANDA_ENVIRONMENT": "live",
+            "QB_LIVE_TRADING_ALLOWED": "true",
+            "QB_LIVE_TRADING_CONFIRMATION": "I_UNDERSTAND_LIVE_ORDERS",
+        }
+        with patch.dict(os.environ, environment, clear=True):
+            with self.assertRaisesRegex(ValueError, "QB_LIVE_MAX_ORDER_UNITS"):
+                build_application()
 
     def test_switching_rule_account_is_blocked_while_current_account_has_trades(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
