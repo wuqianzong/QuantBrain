@@ -132,6 +132,47 @@ bounded and resets when the console restarts; the same completed-cycle details
 and action reasons are retained in `logs/quantbrain.jsonl` for long-term trace
 and debugging.
 
+The **Live activity** feed records successful forward-ledger captures with the
+hashed account key, last OANDA transaction ID and number of attributed open
+trades. A capture failure appears there as `performance_monitor ERROR` even if
+strategy evaluation is still running. The same health fields are available in
+`/api/status` under `performance_monitor`. Treat such an error as a release-gate
+failure because a trading cycle can remain healthy while its performance
+evidence is incomplete.
+
+P1/P2 forward evidence is appended to
+`logs/oanda_forward_ledger.jsonl`. On the first run for each subaccount, the
+monitor backfills available OANDA transactions from transaction ID 1. Thereafter
+it stores the last transaction ID and open-trade attribution in an
+account-specific `oanda_performance_state*.json` file. Account identifiers in
+the ledger are one-way hashes; API tokens and raw account IDs are never stored.
+Switching subaccounts selects the matching state automatically, so USD and SGD
+histories cannot advance one another's transaction cursor.
+
+Every five minutes the ledger records account NAV, drawdown, margin and exposure,
+plus a mark for each open trade with unrealized P/L, financing, stop, target,
+units, pair, profile and exact parameter hash. Entry and exit transactions add
+fill price, signed entry slippage, realized P/L, financing, commission, exit
+reason and the parameter snapshot in force when the entry was created. Positive
+signed slippage is adverse for both buys and sells. The ordinary rotating
+`quantbrain.jsonl` logs remain the detailed decision trace; the forward ledger
+is append-only so it survives normal log rotation.
+
+Generate the combined operational and forward-performance report with:
+
+```bash
+python -m quantbrain.services.log_report
+```
+
+Use `--compact` for machine-readable one-line JSON or `--forward-ledger PATH`
+to inspect a copied ledger. The report deduplicates transaction IDs after an
+interrupted write, separates results by hashed account, pair and P1/P2 profile,
+and reports net P/L after recorded costs, profit factor, win rate, realized
+drawdown, entry slippage, observed open-trade adverse/favorable excursion,
+parameter hashes and the largest monitoring gap. See
+[P1/P2 forward-performance ledger and release review](../architecture/p1p2-forward-performance-ledger.md)
+for the schema and the evidence required before enabling a real account.
+
 Run either this console or the standalone Profile 1/2 and H3 service commands,
 not both at the same time. The console is itself the strategy supervisor;
 starting duplicate loops would waste API calls and make operational diagnosis

@@ -535,7 +535,22 @@ class OandaRuleBasedTrendTrader:
             gtd_time=expires.isoformat().replace("+00:00", "Z") if decision.order_type.value == "LIMIT" else None,
             metadata={"legacy_magic": decision.legacy_magic, "profile": decision.profile},
         )
-        action = {"kind": "ENTRY", "profile": decision.profile, "instrument": self.settings.instrument, "side": decision.side.value, "order_type": decision.order_type.value, "client_order_id": client_id, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
+        action = {
+            "kind": "ENTRY",
+            "profile": decision.profile,
+            "instrument": self.settings.instrument,
+            "side": decision.side.value,
+            "order_type": decision.order_type.value,
+            "client_order_id": client_id,
+            "signal_price": decision.entry_price,
+            "requested_price": intent.price,
+            "stop_loss": decision.stop_loss,
+            "take_profit": decision.take_profit,
+            "signal_stop_distance": abs(decision.entry_price - decision.stop_loss),
+            "signal_target_distance": abs(decision.take_profit - decision.entry_price),
+            "signal_h4_bar": h4_bar,
+            "signal_reason": decision.reason,
+        }
         if self.broker.config.allow_order_submission:
             execution = self.broker.submit_order(intent)
             action.update({"accepted": execution.accepted, "broker_order_id": execution.broker_order_id})

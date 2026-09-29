@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
+from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -108,15 +110,195 @@ def read_log_directory(directory: str | Path) -> tuple[list[Mapping[str, Any]], 
     return records, invalid_lines
 
 
+def read_jsonl(path: str | Path) -> tuple[list[Mapping[str, Any]], int]:
+    records: list[Mapping[str, Any]] = []
+    invalid_lines = 0
+    source = Path(path).expanduser()
+    if not source.is_file():
+        return records, invalid_lines
+    for line in source.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            invalid_lines += 1
+            continue
+        if isinstance(record, Mapping):
+            records.append(record)
+        else:
+            invalid_lines += 1
+    return records, invalid_lines
+
+
+def analyze_forward_ledger(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    records = list(records)
+    transactions: dict[tuple[str, str], Mapping[str, Any]] = {}
+    latest_accounts: dict[str, Mapping[str, Any]] = {}
+    account_snapshots: defaultdict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    trade_snapshots: defaultdict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    for record in records:
+        event = record.get("event")
+        account_key = str(record.get("account_key") or "unknown")
+        if event == "performance.transaction.recorded" and record.get("transaction_id") is not None:
+            transactions[(account_key, str(record["transaction_id"]))] = record
+        elif event == "performance.account.snapshot":
+            account_snapshots[account_key].append(record)
+            previous = latest_accounts.get(account_key)
+            if previous is None or str(record.get("timestamp", "")) >= str(
+                previous.get("timestamp", "")
+            ):
+                latest_accounts[account_key] = record
+        elif event == "performance.trade.snapshot" and record.get("trade_id") is not None:
+            trade_snapshots[(account_key, str(record["trade_id"]))].append(record)
+
+    strategy_transactions = [
+        item for item in transactions.values() if item.get("strategy_transaction") is True
+    ]
+    groups: defaultdict[tuple[str, str, int], list[Mapping[str, Any]]] = defaultdict(list)
+    for item in strategy_transactions:
+        profile = _optional_integer(item.get("profile"))
+        instrument = item.get("instrument")
+        if profile in {1, 2} and isinstance(instrument, str):
+            groups[(str(item.get("account_key") or "unknown"), instrument, profile)].append(item)
+
+    breakdown = []
+    for (account_key, instrument, profile), items in sorted(groups.items()):
+        resolved = [
+            item
+            for item in items
+            if item.get("trades_closed")
+            or item.get("trade_reduced")
+            or abs(_number(item.get("net_after_costs"))) > 0
+        ]
+        resolved.sort(key=lambda item: str(item.get("transaction_time") or item.get("timestamp") or ""))
+        pnl = [_number(item.get("net_after_costs")) for item in resolved]
+        gains = sum(value for value in pnl if value > 0)
+        losses = -sum(value for value in pnl if value < 0)
+        largest_winner = max([value for value in pnl if value > 0], default=None)
+        holding_hours = []
+        for item in resolved:
+            opened_at = _parse_timestamp(item.get("entry_time"))
+            closed_at = _parse_timestamp(
+                item.get("transaction_time") or item.get("timestamp")
+            )
+            if opened_at is not None and closed_at is not None and closed_at >= opened_at:
+                holding_hours.append((closed_at - opened_at).total_seconds() / 3600.0)
+        equity = drawdown = peak = 0.0
+        maximum_drawdown = 0.0
+        for value in pnl:
+            equity += value
+            peak = max(peak, equity)
+            drawdown = peak - equity
+            maximum_drawdown = max(maximum_drawdown, drawdown)
+        slippage = [
+            _number(item.get("slippage_price"))
+            for item in items
+            if item.get("trade_opened") and item.get("slippage_price") is not None
+        ]
+        closed_trade_ids = {
+            str(closed["trade_id"])
+            for item in resolved
+            for closed in item.get("trades_closed", [])
+            if isinstance(closed, Mapping) and closed.get("trade_id") is not None
+        }
+        excursions = [
+            _number(mark.get("unrealized_pl"))
+            for trade_id in closed_trade_ids
+            for mark in trade_snapshots.get((account_key, trade_id), [])
+            if mark.get("unrealized_pl") is not None
+        ]
+        breakdown.append(
+            {
+                "account_key": account_key,
+                "instrument": instrument,
+                "profile": profile,
+                "transactions": len(items),
+                "resolved_trades": len(resolved),
+                "wins": sum(value > 0 for value in pnl),
+                "win_rate": (sum(value > 0 for value in pnl) / len(pnl)) if pnl else None,
+                "gross_profit": gains,
+                "gross_loss": losses,
+                "profit_factor": (gains / losses) if losses else None,
+                "realized_pl": sum(_number(item.get("realized_pl")) for item in resolved),
+                "financing": sum(_number(item.get("financing")) for item in resolved),
+                "commission": sum(_number(item.get("commission")) for item in resolved),
+                "net_after_costs": sum(pnl),
+                "maximum_realized_drawdown": maximum_drawdown,
+                "largest_winner": largest_winner,
+                "net_without_largest_winner": (
+                    sum(pnl) - largest_winner if largest_winner is not None else sum(pnl)
+                ),
+                "average_holding_hours": (
+                    sum(holding_hours) / len(holding_hours) if holding_hours else None
+                ),
+                "maximum_holding_hours": max(holding_hours) if holding_hours else None,
+                "average_entry_slippage_price": (
+                    sum(slippage) / len(slippage) if slippage else None
+                ),
+                "observed_max_adverse_unrealized_pl": min(excursions)
+                if excursions
+                else None,
+                "observed_max_favorable_unrealized_pl": max(excursions)
+                if excursions
+                else None,
+                "parameter_hashes": sorted(
+                    {
+                        str(item["parameter_hash"])
+                        for item in items
+                        if item.get("parameter_hash")
+                    }
+                ),
+            }
+        )
+
+    return {
+        "records": len(records),
+        "unique_transactions": len(transactions),
+        "strategy_transactions": len(strategy_transactions),
+        "latest_accounts": {
+            key: {
+                field: value.get(field)
+                for field in (
+                    "timestamp",
+                    "currency",
+                    "balance",
+                    "nav",
+                    "unrealized_pl",
+                    "open_trade_count",
+                    "pending_order_count",
+                    "peak_nav",
+                    "nav_drawdown",
+                    "nav_drawdown_percent",
+                    "parameter_hash",
+                )
+            }
+            for key, value in sorted(latest_accounts.items())
+        },
+        "coverage": {
+            key: _coverage_summary(items)
+            for key, items in sorted(account_snapshots.items())
+        },
+        "open_trade_marks": sum(len(items) for items in trade_snapshots.values()),
+        "by_pair_profile": breakdown,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log-dir", default="logs")
+    parser.add_argument("--forward-ledger")
     parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
     records, invalid_lines = read_log_directory(args.log_dir)
     report = analyze_records(records)
     report["records_read"] = len(records)
     report["invalid_lines"] = invalid_lines
+    ledger_path = args.forward_ledger or str(
+        Path(args.log_dir).expanduser() / "oanda_forward_ledger.jsonl"
+    )
+    ledger_records, ledger_invalid = read_jsonl(ledger_path)
+    report["forward_ledger"] = analyze_forward_ledger(ledger_records)
+    report["forward_ledger"]["path"] = ledger_path
+    report["forward_ledger"]["invalid_lines"] = ledger_invalid
     print(json.dumps(report, indent=None if args.compact else 2, sort_keys=True))
     return 0 if records else 1
 
@@ -126,6 +308,47 @@ def _number(value: Any) -> float:
         return float(value or 0.0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _optional_integer(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _coverage_summary(items: list[Mapping[str, Any]]) -> dict[str, Any]:
+    timestamps = sorted(
+        parsed
+        for parsed in (_parse_timestamp(item.get("timestamp")) for item in items)
+        if parsed is not None
+    )
+    gaps = [
+        (later - earlier).total_seconds()
+        for earlier, later in zip(timestamps, timestamps[1:])
+    ]
+    return {
+        "snapshot_count": len(timestamps),
+        "first_snapshot_at": timestamps[0].isoformat() if timestamps else None,
+        "last_snapshot_at": timestamps[-1].isoformat() if timestamps else None,
+        "maximum_gap_seconds": max(gaps) if gaps else None,
+        "maximum_nav_drawdown": max(
+            (_number(item.get("nav_drawdown")) for item in items), default=0.0
+        ),
+        "maximum_nav_drawdown_percent": max(
+            (_number(item.get("nav_drawdown_percent")) for item in items),
+            default=0.0,
+        ),
+    }
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 if __name__ == "__main__":

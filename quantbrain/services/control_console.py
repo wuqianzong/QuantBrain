@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import hashlib
 import html
 import ipaddress
 import json
@@ -23,6 +24,7 @@ from urllib.parse import urlparse
 from quantbrain.brokers.oanda import OandaBroker, OandaConfig
 from quantbrain.control import STRATEGY_IDS, StrategyControlStore
 from quantbrain.observability import configure_logging, log_event, logging_settings_from_environment
+from quantbrain.performance import OandaPerformanceMonitor
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings, OandaH3ShadowTrader
 from quantbrain.services.oanda_multi_currency_trend import OandaMultiCurrencyTrendTrader
 from quantbrain.services.oanda_rule_based_trend import (
@@ -61,6 +63,12 @@ def _account_state_path(path: Path, account_id: str, default_account_id: str) ->
     return path.with_name(f"{path.stem}.{suffix}{path.suffix}")
 
 
+def _account_key(account_id: str) -> str:
+    """Stable non-reversible identifier for account-scoped performance records."""
+
+    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:16]
+
+
 @dataclass
 class WorkerStatus:
     state: str = "WAITING"
@@ -82,6 +90,10 @@ class PracticeStrategySupervisor:
         rule_settings: RuleBasedOandaSettings,
         shadow_settings: OandaH3ShadowSettings,
         rule_portfolio: RuleBasedPortfolioParameters | None = None,
+        performance_state_path: str | Path | None = None,
+        forward_ledger_path: str | Path | None = None,
+        performance_poll_seconds: float = 300.0,
+        performance_bootstrap_transaction_id: str | None = "1",
     ) -> None:
         if broker.config.environment != "practice" or shadow_broker.config.environment != "practice":
             raise ValueError("the control console only supports OANDA practice accounts")
@@ -93,12 +105,22 @@ class PracticeStrategySupervisor:
         self._base_shadow_settings = shadow_settings
         self._rule_portfolio = rule_portfolio
         self._default_rule_account_id = broker.config.account_id
+        state_directory = rule_settings.state_path.expanduser().resolve().parent
+        self._base_performance_state_path = Path(
+            performance_state_path or state_directory / "oanda_performance_state.json"
+        )
+        self._forward_ledger_path = Path(
+            forward_ledger_path or state_directory / "oanda_forward_ledger.jsonl"
+        )
+        self._performance_poll_seconds = performance_poll_seconds
+        self._performance_bootstrap_transaction_id = performance_bootstrap_transaction_id
         configured = self.store.configure_account_assignments(
             self._default_rule_account_id
         )
         selected_account = configured["account_assignments"]["rule_based"]
         self.broker.config = replace(self.broker.config, account_id=selected_account)
         self._rule_trader = self._build_rule_trader(selected_account)
+        self._performance_monitor = self._build_performance_monitor(selected_account)
         self.store.configure_rule_pairs(self._pair_control_defaults())
         self._shadow_trader = OandaH3ShadowTrader(shadow_broker, shadow_settings)
         self._lock = threading.RLock()
@@ -134,6 +156,20 @@ class PracticeStrategySupervisor:
                 self.broker, settings, self._rule_portfolio
             )
         return OandaRuleBasedTrendTrader(self.broker, settings)
+
+    def _build_performance_monitor(self, account_id: str) -> OandaPerformanceMonitor:
+        return OandaPerformanceMonitor(
+            self.broker,
+            state_path=_account_state_path(
+                self._base_performance_state_path,
+                account_id,
+                self._default_rule_account_id,
+            ),
+            poll_seconds=self._performance_poll_seconds,
+            account_key=_account_key(account_id),
+            ledger_path=self._forward_ledger_path,
+            bootstrap_transaction_id=self._performance_bootstrap_transaction_id,
+        )
 
     def _pair_control_defaults(self) -> dict[str, dict[str, Any]]:
         if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
@@ -365,6 +401,7 @@ class PracticeStrategySupervisor:
                 raise
             state = self.store.set_rule_account(account_id)
             self._rule_trader = trader
+            self._performance_monitor = self._build_performance_monitor(account_id)
             with self._lock:
                 self._account_cache = None
                 self._accounts_cache = None
@@ -422,6 +459,7 @@ class PracticeStrategySupervisor:
             "activity": activity,
             "open_positions": self.open_positions(),
             "rule_pairs": self.rule_pair_status(),
+            "performance_monitor": self.performance_monitor_status(),
             "safety": {
                 "practice_only": True,
                 "disabled_rule_strategy_behavior": (
@@ -429,6 +467,18 @@ class PracticeStrategySupervisor:
                 ),
                 "h3_shadow_can_submit_orders": False,
             },
+        }
+
+    def performance_monitor_status(self) -> dict[str, Any]:
+        monitor = self._performance_monitor
+        return {
+            "account_key": monitor.account_key,
+            "last_capture_at": monitor.last_capture_at,
+            "last_transaction_id": monitor.state.last_transaction_id,
+            "tracked_open_trades": len(monitor.state.trade_contexts or {}),
+            "ledger_path": str(monitor.ledger_path) if monitor.ledger_path else None,
+            "healthy": monitor.last_error is None,
+            "last_error": monitor.last_error,
         }
 
     def rule_pair_status(self) -> dict[str, Any]:
@@ -579,6 +629,77 @@ class PracticeStrategySupervisor:
             self.record_activity(name, "INFO", message, details)
             if name == "rule_based":
                 self._record_exit_activity(result.get("actions", []))
+                try:
+                    self._performance_monitor.register_actions(
+                        [
+                            item
+                            for item in result.get("actions", [])
+                            if isinstance(item, Mapping)
+                        ],
+                        self._performance_context(),
+                    )
+                except Exception as exc:
+                    log_event(
+                        LOGGER,
+                        logging.ERROR,
+                        "performance.action_registration.failed",
+                        exc_info=True,
+                        account_key=self._performance_monitor.account_key,
+                        error_type=type(exc).__name__,
+                        error=str(exc),
+                    )
+        if name == "rule_based":
+            self._capture_performance()
+
+    def _performance_context(self) -> dict[str, Any]:
+        state = self.store.load()
+        pair_profiles = state.get("pair_profiles", {})
+        encoded = json.dumps(
+            pair_profiles, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        return {
+            "control_revision": state.get("revision"),
+            "parameter_hash": hashlib.sha256(encoded).hexdigest(),
+            "pair_profiles": pair_profiles,
+        }
+
+    def _capture_performance(self, *, force: bool = False) -> None:
+        try:
+            with self._cycle_lock:
+                captured = self._performance_monitor.capture(
+                    force=force,
+                    strategy_context=self._performance_context(),
+                )
+        except Exception as exc:
+            self._performance_monitor.last_error = f"{type(exc).__name__}: {exc}"
+            log_event(
+                LOGGER,
+                logging.ERROR,
+                "performance.capture.failed",
+                exc_info=True,
+                account_key=self._performance_monitor.account_key,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            self.record_activity(
+                "performance_monitor",
+                "ERROR",
+                f"Performance capture failed: {type(exc).__name__}: {exc}",
+            )
+            return
+        if captured:
+            self.record_activity(
+                "performance_monitor",
+                "INFO",
+                "Account snapshot and new OANDA transactions recorded.",
+                {
+                    "account_key": self._performance_monitor.account_key,
+                    "last_transaction_id": self._performance_monitor.state.last_transaction_id,
+                    "tracked_open_trades": len(
+                        self._performance_monitor.state.trade_contexts or {}
+                    ),
+                },
+            )
 
     @staticmethod
     def _worker_started_message(name: str) -> str:
@@ -987,6 +1108,21 @@ def build_application() -> ConsoleApplication:
             rule_settings,
             shadow_settings,
             rule_portfolio,
+            performance_state_path=os.getenv(
+                "QB_PERFORMANCE_STATE_PATH",
+                str(Path(os.getenv("QB_LOG_DIR", "logs")) / "oanda_performance_state.json"),
+            ),
+            forward_ledger_path=os.getenv(
+                "QB_FORWARD_LEDGER_PATH",
+                str(Path(os.getenv("QB_LOG_DIR", "logs")) / "oanda_forward_ledger.jsonl"),
+            ),
+            performance_poll_seconds=float(
+                os.getenv("QB_PERFORMANCE_POLL_SECONDS", "300")
+            ),
+            performance_bootstrap_transaction_id=(
+                os.getenv("QB_PERFORMANCE_BOOTSTRAP_TRANSACTION_ID", "1").strip()
+                or None
+            ),
         )
     )
 

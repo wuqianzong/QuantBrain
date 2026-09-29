@@ -22,6 +22,8 @@ from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
 
 class FakeBroker:
+    name = "oanda"
+
     def __init__(self, allow_orders: bool) -> None:
         self.config = OandaConfig(
             account_id="001-999-1234567-001",
@@ -40,7 +42,11 @@ class FakeBroker:
             "openTradeCount": 2,
             "pendingOrderCount": 1,
             "hedgingEnabled": False,
+            "lastTransactionID": "3",
         }
+
+    def get_transactions_since(self, transaction_id):
+        return {"lastTransactionID": "3", "transactions": []}
 
     def get_open_trades(self):
         return [
@@ -236,7 +242,9 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertIn("P1/P2 OANDA account", source)
         self.assertIn("/api/accounts/rule_based", source)
         self.assertIn("open-settings", source)
-        self.assertIn(">Strategies</button>", source)
+        self.assertTrue(
+            'id="open-strategies"' in source or ">Strategies</button>" in source
+        )
         self.assertIn("settingsDialog.showModal()", source)
         self.assertNotIn("Profile 5 H3", source)
         self.assertIn("`ENTRY ${config.enabled ? 'ON' : 'OFF'}`", source)
@@ -294,6 +302,29 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertEqual(status["activity"][0]["message"], "Cycle complete")
         self.assertEqual(status["rule_pairs"]["mode"], "SINGLE_CURRENCY")
         self.assertEqual(status["rule_pairs"]["pairs"][0]["instrument"], "EUR_USD")
+        self.assertIn("performance_monitor", status)
+
+    def test_console_performance_capture_is_durable_and_account_scoped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(root / "control.json"),
+                RuleBasedOandaSettings(state_path=root / "rule.json"),
+                OandaH3ShadowSettings(state_path=root / "shadow.json"),
+                performance_state_path=root / "performance.json",
+                forward_ledger_path=root / "forward.jsonl",
+                performance_bootstrap_transaction_id="1",
+            )
+            supervisor._capture_performance(force=True)
+            status = supervisor.performance_monitor_status()
+            ledger = (root / "forward.jsonl").read_text()
+
+        self.assertTrue(status["healthy"])
+        self.assertEqual(status["last_transaction_id"], "3")
+        self.assertIn("performance.account.snapshot", ledger)
+        self.assertNotIn("001-999-1234567-001", ledger)
 
     def test_open_positions_reports_managed_and_unmanaged_trades(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
