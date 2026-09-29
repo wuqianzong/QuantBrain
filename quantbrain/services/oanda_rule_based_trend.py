@@ -258,7 +258,9 @@ class OandaRuleBasedTrendTrader:
             item for item in pending_orders if str(item.get("id")) not in cancelled_ids
         ]
         conversion = self._usd_to_home_conversion()
-        exit_actions, exits_changed = self._manage_exits(state, open_trades, market, conversion)
+        exit_actions, exit_checks, exits_changed = self._manage_exits(
+            state, open_trades, market, conversion
+        )
         actions.extend(exit_actions)
         state_changed = state_changed or exits_changed
 
@@ -328,6 +330,7 @@ class OandaRuleBasedTrendTrader:
                     1 for item in actions if item.get("kind") == "PENDING_CANCEL"
                 ),
             },
+            "exit_checks": exit_checks,
             "actions": actions,
         }
         log_event(LOGGER, logging.INFO, "rule_based.cycle.completed", **result)
@@ -396,8 +399,9 @@ class OandaRuleBasedTrendTrader:
         open_trades: Sequence[Mapping[str, Any]],
         market: Mapping[str, Any],
         usd_to_home: tuple[float, float],
-    ) -> tuple[list[dict[str, Any]], bool]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
         actions: list[dict[str, Any]] = []
+        checks: list[dict[str, Any]] = []
         changed = False
         active_ids: set[str] = set()
         quote: Quote = market["quote"]
@@ -451,8 +455,49 @@ class OandaRuleBasedTrendTrader:
                     stored["max_loss"] = track.maximum_loss_units
                     changed = True
             if decision is None:
+                check = {
+                    "trade_id": trade_id,
+                    "instrument": self.settings.instrument,
+                    "profile": profile,
+                    "side": side.value,
+                    "status": "HELD",
+                    "reason": "No exit trigger; existing protection retained",
+                    "unrealized_profit": profit_home,
+                    "stop_loss": position.stop_loss,
+                    "take_profit": position.take_profit,
+                }
+                checks.append(check)
+                log_event(LOGGER, logging.INFO, "exit_management.checked", **check)
                 continue
-            action = {"kind": "EXIT_CLOSE" if decision.close_immediately else "EXIT_REPLACE", "trade_id": trade_id, "instrument": self.settings.instrument, "reason": decision.reason, "stop_loss": decision.stop_loss, "take_profit": decision.take_profit}
+            rounded_stop = self._round_price(decision.stop_loss)
+            rounded_target = self._round_price(decision.take_profit)
+            if (
+                not decision.close_immediately
+                and self._round_price(position.stop_loss) == rounded_stop
+                and self._round_price(position.take_profit) == rounded_target
+            ):
+                check = {
+                    "trade_id": trade_id,
+                    "instrument": self.settings.instrument,
+                    "profile": profile,
+                    "side": side.value,
+                    "status": "HELD",
+                    "reason": f"{decision.reason}; protective orders already match",
+                    "unrealized_profit": profit_home,
+                    "stop_loss": rounded_stop,
+                    "take_profit": rounded_target,
+                }
+                checks.append(check)
+                log_event(LOGGER, logging.INFO, "exit_management.checked", **check)
+                continue
+            action = {
+                "kind": "EXIT_CLOSE" if decision.close_immediately else "EXIT_REPLACE",
+                "trade_id": trade_id,
+                "instrument": self.settings.instrument,
+                "reason": decision.reason,
+                "stop_loss": rounded_stop,
+                "take_profit": rounded_target,
+            }
             if self.broker.config.allow_order_submission:
                 if decision.close_immediately:
                     self.broker.close_trade(trade_id)
@@ -460,8 +505,8 @@ class OandaRuleBasedTrendTrader:
                 else:
                     self.broker.replace_trade_orders(
                         trade_id,
-                        self._round_price(decision.stop_loss),
-                        self._round_price(decision.take_profit),
+                        rounded_stop,
+                        rounded_target,
                     )
             else:
                 action["dry_run"] = True
@@ -484,13 +529,26 @@ class OandaRuleBasedTrendTrader:
                 dry_run=bool(action.get("dry_run", False)),
             )
             actions.append(action)
+            checks.append(
+                {
+                    "trade_id": trade_id,
+                    "instrument": self.settings.instrument,
+                    "profile": profile,
+                    "side": side.value,
+                    "status": action["kind"],
+                    "reason": decision.reason,
+                    "unrealized_profit": profit_home,
+                    "stop_loss": rounded_stop,
+                    "take_profit": rounded_target,
+                }
+            )
         stale = set(state["trades"]) - active_ids
         for trade_id in stale:
             magic = int(state["trades"][trade_id]["legacy_magic"])
             state["last_exit_h4_bar"][str(magic)] = market["H4"]["candles"][-1]["time"]
             del state["trades"][trade_id]
             changed = True
-        return actions, changed
+        return actions, checks, changed
 
     def _frequency_blocked(
         self,

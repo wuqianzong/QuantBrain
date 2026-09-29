@@ -145,6 +145,11 @@ class OandaMultiCurrencyTrendTrader:
             for result in results.values()
             for action in result.get("actions", [])
         ]
+        exit_checks = [
+            dict(check)
+            for result in results.values()
+            for check in result.get("exit_checks", [])
+        ]
         risk_keys = (
             "open_positions_checked",
             "pending_entries_observed",
@@ -162,6 +167,7 @@ class OandaMultiCurrencyTrendTrader:
             "instrument_errors": errors,
             "entry_results": {},
             "risk_management": risk,
+            "exit_checks": exit_checks,
             "actions": actions,
         }
 

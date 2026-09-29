@@ -288,6 +288,35 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertIn("1 open position(s) checked", message)
         self.assertEqual(details["scope"], "H4")
 
+    def test_multi_currency_activity_names_each_exit_check_outcome(self) -> None:
+        message, details = PracticeStrategySupervisor._completed_activity(
+            "rule_based",
+            {
+                "instruments": {
+                    "EUR_USD": {
+                        "risk_management": {
+                            "open_positions_checked": 1,
+                            "exit_actions_created": 0,
+                        }
+                    },
+                    "USD_JPY": {
+                        "risk_management": {
+                            "open_positions_checked": 1,
+                            "exit_actions_created": 1,
+                        }
+                    },
+                },
+                "instrument_errors": {},
+                "risk_management": {"open_positions_checked": 2},
+                "exit_checks": [{"instrument": "EUR_USD", "status": "HELD"}],
+                "actions": [{"kind": "EXIT_REPLACE", "instrument": "USD_JPY"}],
+            },
+        )
+
+        self.assertIn("EUR/USD 1 checked, protection retained", message)
+        self.assertIn("USD/JPY 1 checked, 1 changed", message)
+        self.assertEqual(details["exit_checks"][0]["status"], "HELD")
+
     def test_public_status_exposes_bounded_activity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             supervisor = PracticeStrategySupervisor(

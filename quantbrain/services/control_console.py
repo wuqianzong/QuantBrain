@@ -753,15 +753,31 @@ class PracticeStrategySupervisor:
                 errors = dict(result.get("instrument_errors", {}))
                 risk = dict(result.get("risk_management", {}))
                 actions = list(result.get("actions", []))
+                exit_parts = []
+                for instrument, instrument_result in instruments.items():
+                    instrument_risk = instrument_result.get("risk_management", {})
+                    checked = int(instrument_risk.get("open_positions_checked", 0))
+                    created = int(instrument_risk.get("exit_actions_created", 0))
+                    if checked:
+                        label = str(instrument).replace("_", "/")
+                        outcome = f"{created} changed" if created else "protection retained"
+                        exit_parts.append(f"{label} {checked} checked, {outcome}")
+                exit_summary = (
+                    f" Exits: {'; '.join(exit_parts)}."
+                    if exit_parts
+                    else " No open positions required exit checks."
+                )
                 message = (
                     f"Rule cycle complete — {len(instruments)} pair(s) checked; "
                     f"{risk.get('open_positions_checked', 0)} open position(s) checked; "
                     f"{len(actions)} action(s); {len(errors)} pair error(s)."
+                    f"{exit_summary}"
                 )
                 return message, {
                     "instruments": instruments,
                     "instrument_errors": errors,
                     "risk_management": risk,
+                    "exit_checks": list(result.get("exit_checks", [])),
                     "actions": actions,
                 }
             labels = {

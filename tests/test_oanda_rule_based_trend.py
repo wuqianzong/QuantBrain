@@ -14,6 +14,10 @@ from quantbrain.services.oanda_rule_based_trend import (
     _trade_identity,
 )
 from quantbrain.strategies.rule_based_trend import EntryOrderType, RuleBasedEntryDecision
+from quantbrain.strategies.rule_based_trend_exits import (
+    PositionProtectionDecision,
+    SellProfitTrack,
+)
 
 
 class _Config:
@@ -180,6 +184,51 @@ class OandaRuleBasedTrendTests(unittest.TestCase):
         self.assertEqual(result["entry_results"]["profile_1"]["status"], "ENTRY_DISABLED")
         self.assertEqual(result["entry_results"]["profile_2"]["status"], "ENTRY_DISABLED")
         self.assertEqual(result["actions"][0]["kind"], "PENDING_CANCEL")
+
+    def test_exit_check_does_not_replace_identical_rounded_protection(self) -> None:
+        broker = FakeRuleBroker()
+        broker.config = SimpleNamespace(allow_order_submission=True)
+        trader = OandaRuleBasedTrendTrader(broker, RuleBasedOandaSettings())
+        trader._display_precision = 5
+        trader.downtrend_exit = SimpleNamespace(
+            evaluate=lambda position, context, track: (
+                PositionProtectionDecision(
+                    position_id=position.position_id,
+                    magic_family="63834",
+                    stop_loss=1.101231,
+                    take_profit=1.079999,
+                    reason="Mmt1",
+                ),
+                SellProfitTrack(),
+            )
+        )
+        trade = {
+            "id": "21",
+            "instrument": "EUR_USD",
+            "price": "1.10000",
+            "openTime": "2025-12-31T20:00:00Z",
+            "currentUnits": "-1000",
+            "unrealizedPL": "-1.0",
+            "clientExtensions": {"comment": "QuantBrain|m=63834|p=2"},
+            "stopLossOrder": {"price": "1.10123"},
+            "takeProfitOrder": {"price": "1.08000"},
+        }
+        market = {
+            "M5": {},
+            "M15": {},
+            "H4": {"candles": [{"time": "2026-01-01T00:00:00Z"}]},
+            "scope": "H4",
+            "quote": Quote("EUR_USD", "2026-01-01T00:00:00Z", 1.09, 1.0902),
+        }
+
+        actions, checks, changed = trader._manage_exits(
+            {"trades": {}, "last_exit_h4_bar": {}}, [trade], market, (1.0, 1.0)
+        )
+
+        self.assertEqual(actions, [])
+        self.assertEqual(checks[0]["status"], "HELD")
+        self.assertIn("already match", checks[0]["reason"])
+        self.assertTrue(changed)
 
 
 if __name__ == "__main__":
