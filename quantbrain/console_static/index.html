@@ -61,43 +61,6 @@
     .practice-badge.live { border-color: rgba(239, 68, 68, .48); background: rgba(239, 68, 68, .14); color: #f87171; }
     .practice-badge.live::before { background: #ef4444; box-shadow: 0 0 8px rgba(239, 68, 68, .75); }
 
-    /* Header Action Buttons */
-    button.strategy-button {
-      color: #ffffff;
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(56, 189, 248, 0.18));
-      border: 1px solid rgba(16, 185, 129, 0.45);
-      padding: 10px 18px;
-      border-radius: 10px;
-      font-weight: 750;
-      box-shadow: 0 0 16px rgba(16, 185, 129, 0.2);
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-    button.strategy-button:hover:not(:disabled) {
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.32), rgba(56, 189, 248, 0.26));
-      border-color: var(--green);
-      transform: translateY(-1px);
-      box-shadow: 0 0 22px rgba(16, 185, 129, 0.35);
-    }
-    button.settings-button {
-      color: var(--ink);
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      padding: 10px 16px;
-      border-radius: 10px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-    button.settings-button:hover:not(:disabled) {
-      background: rgba(255, 255, 255, 0.09);
-      border-color: rgba(255, 255, 255, 0.22);
-      color: #ffffff;
-      transform: translateY(-1px);
-    }
-
     /* Account Stat Cards */
     .account {
       display: grid;
@@ -126,6 +89,8 @@
     .label { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
     .value { margin-top: 7px; font-size: 20px; font-family: var(--font-mono); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); letter-spacing: -0.01em; }
     .account-name { font-size: 18px; font-weight: 750; font-family: var(--font-sans); color: #ffffff; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .account-currency { margin-top: 6px; color: var(--muted); font-size: 12px; }
+    .account-currency strong { color: var(--ink); font-family: var(--font-mono); font-weight: 700; }
     .account-id { color: var(--muted); font-size: 12px; font-weight: 500; font-family: var(--font-mono); background: rgba(255, 255, 255, 0.05); padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line); }
 
     /* Execution Guard Banner */
@@ -211,6 +176,92 @@
     .managed-tag.yes { color: var(--purple); background: rgba(192, 132, 252, 0.12); border: 1px solid rgba(192, 132, 252, 0.25); }
     .managed-tag.no { color: var(--amber); background: var(--amber-bg); border: 1px solid rgba(245, 158, 11, 0.25); }
     .positions-empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+    [hidden] { display: none !important; }
+
+    /* Trading / Reports tabs */
+    .tab-bar { display: flex; gap: 4px; margin: 0 0 22px; border-bottom: 1px solid var(--line); }
+    .tab-button {
+      background: none; color: var(--muted); border: 0; border-bottom: 2px solid transparent;
+      border-radius: 0; padding: 10px 16px; margin-bottom: -1px; font-weight: 600; cursor: pointer;
+    }
+    .tab-button:hover { color: var(--ink); background: none; }
+    .tab-button.active { color: var(--ink); border-bottom-color: var(--green); }
+
+    /* Warnings / strategy drift */
+    .tab-badge {
+      display: inline-block; min-width: 18px; margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+      font-size: 11px; font-weight: 800; line-height: 16px; text-align: center; color: #0b0f15; background: var(--amber);
+    }
+    .tab-badge.drift { background: var(--red); color: #fff; }
+    .drift-chip {
+      display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .06em;
+    }
+    .drift-chip.ok { color: var(--green); background: var(--green-bg); }
+    .drift-chip.watch { color: var(--amber); background: var(--amber-bg); }
+    .drift-chip.drift { color: var(--red); background: var(--red-bg); }
+    .drift-chip.nodata { color: var(--muted); background: rgba(255, 255, 255, 0.06); }
+    .drift-intro {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; flex-wrap: wrap;
+      border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); padding: 16px 18px; margin-bottom: 14px;
+    }
+    .drift-intro-text { flex: 1 1 520px; }
+    .drift-intro p { margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+    .drift-intro strong { color: var(--ink); }
+    .drift-overall { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 650; }
+    .drift-errors {
+      border: 1px solid var(--red-glow); background: var(--red-bg); color: var(--ink-dim); border-radius: var(--radius-md);
+      padding: 10px 14px; margin-bottom: 14px; font-size: 12px; white-space: pre-line;
+    }
+    .drift-units { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
+    .drift-unit { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); padding: 16px 18px; }
+    .drift-unit.watch { border-color: var(--amber-glow); }
+    .drift-unit.drift { border-color: var(--red-glow); }
+    .drift-unit-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .drift-unit-head strong { font-size: 16px; }
+    .drift-metrics { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 12px; }
+    .drift-metrics th, .drift-metrics td { padding: 5px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+    .drift-metrics th:first-child, .drift-metrics td:first-child { text-align: left; color: var(--muted); }
+    .drift-metrics th { color: var(--muted); font-weight: 650; }
+    .drift-metrics td { font-family: var(--font-mono); }
+    .drift-test { padding: 9px 0; border-top: 1px solid var(--line); }
+    .drift-test-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; font-weight: 650; }
+    .drift-test-value { color: var(--muted); font-size: 12px; font-family: var(--font-mono); margin-top: 3px; }
+    .drift-test-detail { color: var(--muted); font-size: 12px; line-height: 1.5; margin-top: 3px; }
+    .drift-footnote { color: var(--subtle); font-size: 11px; line-height: 1.5; margin-top: 10px; }
+
+    /* Reports */
+    .report-controls {
+      border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel);
+      padding: 16px 18px; margin-bottom: 14px;
+    }
+    .report-controls-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+    .report-controls-head p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+    .report-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .report-currency { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .report-currency select {
+      background: var(--panel-solid); color: var(--ink); border: 1px solid var(--line);
+      border-radius: var(--radius-sm); padding: 7px 10px; font: inherit; font-size: 13px;
+    }
+    .report-card .report-converted { color: var(--ink-dim); font-size: 12px; font-family: var(--font-mono); margin-top: 6px; }
+    .report-accounts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .report-account {
+      display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer;
+      border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-solid); font-size: 13px;
+    }
+    .report-account:hover { border-color: var(--line-hover); }
+    .report-account.unavailable { opacity: .5; cursor: not-allowed; }
+    .report-account small { color: var(--muted); font-family: var(--font-mono); }
+    .report-muted { color: var(--muted); font-size: 13px; }
+    .report-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .report-summary:empty { display: none; }
+    .report-card {
+      border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); padding: 14px 16px;
+    }
+    .report-card.combined { border-color: var(--green-glow); background: linear-gradient(180deg, var(--green-bg), var(--panel)); }
+    .report-card .label { margin-bottom: 4px; }
+    .report-card .report-net { font-size: 22px; font-weight: 650; font-family: var(--font-mono); margin: 4px 0 6px; }
+    .report-card .report-meta { color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .report-card .report-error { color: var(--red); font-size: 12px; margin-top: 4px; }
     .empty-icon { font-size: 28px; margin-bottom: 8px; }
     .empty-sub { font-size: 12px; color: var(--subtle); margin-top: 4px; }
 
@@ -421,63 +472,30 @@
     }
 
     /* ==========================================================
-       DEDICATED DIALOG 1: ⚙ SETTINGS (Account & System Safety)
+       SETTINGS TAB: ⚙ INSTANCE & ACCOUNT CONFIGURATION
        ========================================================== */
-    dialog.settings-dialog {
-      width: min(840px, calc(100% - 32px));
-      max-height: calc(100vh - 40px);
-      padding: 0;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: var(--radius-xl);
-      color: var(--ink);
-      background: #0d1218;
-      box-shadow: 0 28px 100px rgba(0, 0, 0, 0.82);
+    .settings-panel {
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      background: var(--panel);
+      padding: 24px;
+      max-width: 800px;
     }
-    dialog.settings-dialog::backdrop, dialog.strategy-dialog::backdrop {
-      background: rgba(3, 6, 10, 0.82);
-      backdrop-filter: blur(8px);
-    }
-    .settings-shell { min-height: 340px; display: flex; flex-direction: column; }
-    .settings-header {
-      position: sticky;
-      z-index: 10;
-      top: 0;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 20px;
-      padding: 20px 26px;
+    .settings-panel-head {
+      margin-bottom: 20px;
+      padding-bottom: 16px;
       border-bottom: 1px solid var(--line);
-      background: rgba(13, 18, 24, 0.95);
-      backdrop-filter: blur(16px);
     }
-    .settings-header h2 { font-size: 22px; font-weight: 700; margin: 0; color: #fff; }
-    .settings-header p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
-    .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); flex: 1; }
-    .settings-nav { padding: 20px 14px; border-right: 1px solid var(--line); background: #0a0e14; display: flex; flex-direction: column; gap: 6px; }
-    .settings-nav button {
-      width: 100%;
-      text-align: left;
+    .settings-panel-head h3 {
+      font-size: 18px;
+      font-weight: 700;
+      color: #fff;
+      margin: 0;
+    }
+    .settings-panel-head p {
+      margin: 4px 0 0;
       color: var(--muted);
-      background: transparent;
-      padding: 11px 14px;
-      border-radius: 10px;
-      box-shadow: none;
       font-size: 13px;
-      font-weight: 650;
-      transition: all 0.15s;
-    }
-    .settings-nav button:hover { color: var(--ink); background: rgba(255, 255, 255, 0.05); }
-    .settings-nav button.active {
-      color: #ffffff;
-      background: rgba(16, 185, 129, 0.12);
-      border: 1px solid rgba(16, 185, 129, 0.25);
-      box-shadow: 0 2px 10px rgba(16, 185, 129, 0.15);
-    }
-    .settings-content {
-      min-width: 0;
-      padding: 24px 28px 32px;
-      overflow-y: auto;
     }
     .account-assignment {
       padding: 18px 20px;
@@ -507,15 +525,14 @@
     /* ==========================================================
        DEDICATED DIALOG 2: ⚡ STRATEGY MANAGEMENT STUDIO
        ========================================================== */
-    dialog.strategy-dialog {
-      width: min(1340px, calc(100% - 32px));
-      height: min(880px, calc(100vh - 40px));
-      padding: 0;
-      border: 1px solid rgba(255, 255, 255, 0.14);
+    .strategy-tab {
+      height: min(880px, calc(100vh - 170px));
+      min-height: 560px;
+      border: 1px solid var(--line);
       border-radius: var(--radius-xl);
       color: var(--ink);
       background: #0b0f15;
-      box-shadow: 0 32px 120px rgba(0, 0, 0, 0.88);
+      overflow: hidden;
     }
     .strategy-shell { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
     .strategy-header {
@@ -955,8 +972,6 @@
       .market-grid, .grid { grid-template-columns: 1fr; }
       .strategy-layout { grid-template-columns: 1fr; }
       .strategy-nav { max-height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
-      .settings-layout { grid-template-columns: 1fr; }
-      .settings-nav { border-right: 0; border-bottom: 1px solid var(--line); }
     }
     @media (max-width: 520px) {
       main { width: min(100% - 24px, 1180px); padding-top: 24px; }
@@ -982,14 +997,21 @@
         <p class="subtitle">Multi-currency trend-following runtime with accompanied rule-based exit protection.</p>
       </div>
       <div class="header-actions">
-        <button class="strategy-button" id="open-strategies">⚡ Strategies</button>
-        <button class="settings-button" id="open-settings">⚙ Settings</button>
         <div class="practice-badge" id="environment-badge">CONNECTING</div>
       </div>
     </header>
 
+    <nav class="tab-bar" role="tablist" aria-label="Console views">
+      <button class="tab-button active" role="tab" aria-selected="true" data-tab-target="trading">Trading</button>
+      <button class="tab-button" role="tab" aria-selected="false" data-tab-target="reports">Reports</button>
+      <button class="tab-button" role="tab" aria-selected="false" data-tab-target="strategies">Strategies</button>
+      <button class="tab-button" role="tab" aria-selected="false" data-tab-target="warnings">Warnings <span class="tab-badge" id="warnings-badge" hidden></span></button>
+      <button class="tab-button" role="tab" aria-selected="false" data-tab-target="settings">Settings</button>
+    </nav>
+
+    <div class="tab-panel" data-tab="trading">
     <section class="account" aria-label="Current OANDA account">
-      <div><div class="label">Current Account</div><div class="value account-name" id="account-name">Connecting…</div></div>
+      <div><div class="label">Current Account</div><div class="value account-name" id="account-name">Connecting…</div><div class="account-currency" id="account-currency">Currency —</div></div>
       <div><div class="label">Balance</div><div class="value" id="balance">—</div></div>
       <div><div class="label">NAV</div><div class="value" id="nav">—</div></div>
       <div><div class="label">Open Trades</div><div class="value" id="open-trades">—</div></div>
@@ -1002,7 +1024,7 @@
         <table class="positions-table">
           <thead>
             <tr>
-              <th>Instrument</th><th>Side</th><th>Units</th><th>Entry</th><th>Unrealized P/L</th>
+              <th>Instrument</th><th>Side</th><th>Units</th><th>Entry</th><th id="positions-pl-head">Unrealized P/L</th>
               <th>Stop Loss</th><th>Take Profit</th><th>Opened</th><th>Managed By</th>
             </tr>
           </thead>
@@ -1025,50 +1047,29 @@
     <section class="markets-panel">
       <div class="markets-note">
         <span><strong>Pair configuration</strong> controls eligibility and base sizing for each market.</span>
-        <span>Click <strong>⚡ Strategies</strong> above to configure entry gates and accompanied exit rules.</span>
+        <span>Open the <strong>Strategies</strong> tab to configure entry gates and accompanied exit rules.</span>
       </div>
       <div class="market-grid" id="rule-pairs"><div class="market-card">Waiting for the first status update…</div></div>
     </section>
 
-    <!-- ==========================================================
-         DEDICATED DIALOG 1: ⚙ SETTINGS (System & Account Safety)
-         ========================================================== -->
-    <dialog class="settings-dialog" id="settings-dialog">
-      <div class="settings-shell">
-        <div class="settings-header">
-          <div><h2>Settings</h2><p>Configure this console instance's OANDA account routing and entry guard.</p></div>
-          <button class="secondary" id="close-settings">Close</button>
-        </div>
-        <div class="settings-layout">
-          <nav class="settings-nav" aria-label="Settings sections">
-            <button class="active" type="button">Account & Routing</button>
-          </nav>
-          <section class="settings-content" aria-label="Account settings">
-            <section class="account-assignment">
-              <strong>P1/P2 OANDA account</strong>
-              <div class="account-assignment-controls">
-                <select id="rule-account-select" aria-label="P1/P2 OANDA account"></select>
-                <button class="secondary" id="save-rule-account" type="button">Use account</button>
-              </div>
-              <div class="account-assignment-note" id="rule-account-note">Loading authorized OANDA accounts…</div>
-            </section>
-          </section>
-        </div>
-      </div>
-    </dialog>
+    <div class="section-head"><h2>Live activity</h2><span class="refresh">Newest first</span></div>
+    <section class="activity-panel">
+      <div class="activity-head"><div><strong>Strategy and exit-engine activity</strong><p>Recent cycles are also written to the structured system log.</p></div></div>
+      <div class="activity-list"><div class="activity-empty">Waiting for the next strategy cycle…</div></div>
+    </section>
+    </div>
 
     <!-- ==========================================================
-         DEDICATED DIALOG 2: ⚡ STRATEGY MANAGEMENT STUDIO
+         STRATEGIES TAB: STRATEGY MANAGEMENT STUDIO
          ========================================================== -->
-    <dialog class="strategy-dialog" id="strategy-dialog">
-      <div class="strategy-shell">
+    <div class="tab-panel" data-tab="strategies" hidden>
+      <div class="strategy-shell strategy-tab">
         <div class="strategy-header">
           <div>
             <div class="eyebrow" style="margin-bottom:2px">Strategy Layer & Currency Portfolio</div>
             <h2>Strategy Settings</h2>
             <p>Trend-Following Entry Strategies accompanied by Rule-Based Exit Protection across configured currency pairs.</p>
           </div>
-          <button class="secondary" id="close-strategies">Close</button>
         </div>
         <div class="strategy-layout">
           <!-- Sidebar Navigation Tree -->
@@ -1151,7 +1152,7 @@
           </section>
         </div>
       </div>
-    </dialog>
+    </div>
 
     <dialog class="parameter-help-dialog" id="parameter-help-dialog" aria-labelledby="parameter-help-title">
       <div class="parameter-help-head">
@@ -1167,11 +1168,84 @@
       </div>
     </dialog>
 
-    <div class="section-head"><h2>Live activity</h2><span class="refresh">Newest first</span></div>
-    <section class="activity-panel">
-      <div class="activity-head"><div><strong>Strategy and exit-engine activity</strong><p>Recent cycles are also written to the structured system log.</p></div></div>
-      <div class="activity-list"><div class="activity-empty">Waiting for the next strategy cycle…</div></div>
-    </section>
+    <div class="tab-panel" data-tab="reports" hidden>
+      <div class="section-head"><h2>Closed Trade Report</h2><span class="refresh" id="report-updated">Select subaccounts, then load</span></div>
+      <section class="report-controls">
+        <div class="report-controls-head">
+          <div><strong>Subaccounts</strong><p>Reading history never changes which account P1/P2 trade on.</p></div>
+          <div class="report-actions">
+            <label class="report-currency">Reporting currency
+              <select id="report-currency" aria-label="Reporting currency"></select>
+            </label>
+            <button class="secondary" id="report-select-all" type="button">Select all</button>
+            <button id="report-load" type="button">Load report</button>
+          </div>
+        </div>
+        <div class="report-accounts" id="report-accounts"><span class="report-muted">Loading accounts…</span></div>
+      </section>
+      <section class="report-summary" id="report-summary"></section>
+      <section class="positions-panel">
+        <div class="positions-table-wrap" id="report-table-wrap" hidden>
+          <table class="positions-table">
+            <thead>
+              <tr>
+                <th>Account</th><th>Instrument</th><th>Side</th><th>Units</th><th>Entry</th><th>Close</th>
+                <th>Realized P/L</th><th id="report-converted-head">Realized P/L (converted)</th><th>Financing</th><th>Close Reason</th><th>Opened</th><th>Closed</th><th>Held</th><th>Managed By</th>
+              </tr>
+            </thead>
+            <tbody id="report-body"></tbody>
+          </table>
+        </div>
+        <div class="positions-empty" id="report-empty">No report loaded yet.</div>
+      </section>
+    </div>
+    <div class="tab-panel" data-tab="warnings" hidden>
+      <div class="section-head"><h2>Strategy Drift</h2><span class="refresh" id="drift-updated">Not checked yet</span></div>
+      <section class="drift-intro">
+        <div class="drift-intro-text">
+          <div class="drift-overall" id="drift-overall"><span class="drift-chip nodata">PENDING</span><span>Waiting for the first check…</span></div>
+          <p>Every closed P1/P2 trade is measured in R (profit ÷ initial stop distance) and compared with the backtest that justified running the strategy.
+            <strong>WATCH</strong> means results are worse than a healthy strategy would produce 25% of the time over 200 trades — keep an eye on it.
+            <strong>DRIFT</strong> means only a 5% chance of bad luck — review the strategy before trusting new entries.</p>
+        </div>
+        <button class="secondary" id="drift-refresh" type="button">Re-check now</button>
+      </section>
+      <div class="drift-errors" id="drift-errors" hidden></div>
+      <section class="drift-units" id="drift-units"></section>
+      <div class="section-head"><h2>Trades Used as Samples</h2><span class="refresh" id="drift-sample-count">—</span></div>
+      <section class="positions-panel">
+        <div class="positions-table-wrap" id="drift-samples-wrap" hidden>
+          <table class="positions-table">
+            <thead>
+              <tr><th>Closed</th><th>Account</th><th>Pair</th><th>Profile</th><th>Side</th><th>Entry</th><th>Initial Stop</th><th>Close</th><th>Result (R)</th></tr>
+            </thead>
+            <tbody id="drift-samples-body"></tbody>
+          </table>
+        </div>
+        <div class="positions-empty" id="drift-samples-empty">No closed P1/P2 trades yet.</div>
+      </section>
+    </div>
+
+    <!-- ==========================================================
+         SETTINGS TAB: INSTANCE & ACCOUNT CONFIGURATION
+         ========================================================== -->
+    <div class="tab-panel" data-tab="settings" hidden>
+      <div class="section-head"><h2>Instance Settings</h2><span class="refresh">System & Account Safety</span></div>
+      <div class="settings-panel">
+        <div class="settings-panel-head">
+          <h3>Account & Routing</h3>
+          <p>Configure this console instance's OANDA account routing and entry guard.</p>
+        </div>
+        <section class="account-assignment">
+          <strong>P1/P2 OANDA account</strong>
+          <div class="account-assignment-controls">
+            <select id="rule-account-select" aria-label="P1/P2 OANDA account"></select>
+            <button class="secondary" id="save-rule-account" type="button">Use account</button>
+          </div>
+          <div class="account-assignment-note" id="rule-account-note">Loading authorized OANDA accounts…</div>
+        </section>
+      </div>
+    </div>
   </main>
   <div class="toast" role="status"></div>
   <script>
@@ -1195,16 +1269,6 @@
     const token = document.querySelector('meta[name="quantbrain-control-token"]').content;
     const cards = [...document.querySelectorAll('.card')];
 
-    // Modal Dialog Controls
-    const settingsDialog = document.querySelector('#settings-dialog');
-    const strategyDialog = document.querySelector('#strategy-dialog');
-    document.querySelector('#open-settings').addEventListener('click', () => settingsDialog.showModal());
-    document.querySelector('#close-settings').addEventListener('click', () => settingsDialog.close());
-    settingsDialog.addEventListener('click', event => { if (event.target === settingsDialog) settingsDialog.close(); });
-
-    document.querySelector('#open-strategies').addEventListener('click', () => strategyDialog.showModal());
-    document.querySelector('#close-strategies').addEventListener('click', () => strategyDialog.close());
-    strategyDialog.addEventListener('click', event => { if (event.target === strategyDialog) strategyDialog.close(); });
 
     let firstLoad = true;
     const toast = (message, bad=false) => {
@@ -2219,6 +2283,379 @@
       });
     };
 
+    const driftChip = status => {
+      const chip = document.createElement('span');
+      const key = { OK: 'ok', WATCH: 'watch', DRIFT: 'drift' }[status] || 'nodata';
+      chip.className = `drift-chip ${key}`;
+      chip.textContent = status === 'NO_DATA' ? 'NO TRADES' : status;
+      return chip;
+    };
+    const renderDriftBadge = drift => {
+      const badge = document.querySelector('#warnings-badge');
+      const flagged = (drift?.units || []).filter(unit => unit.status === 'WATCH' || unit.status === 'DRIFT');
+      badge.hidden = !flagged.length;
+      badge.textContent = String(flagged.length);
+      badge.classList.toggle('drift', flagged.some(unit => unit.status === 'DRIFT'));
+    };
+    const fmtR = value => value == null ? '—' : `${value > 0 ? '+' : ''}${Number(value).toFixed(2)}R`;
+    const fmtPct = value => value == null ? '—' : `${(Number(value) * 100).toFixed(1)}%`;
+    const renderDrift = drift => {
+      renderDriftBadge(drift);
+      const overall = document.querySelector('#drift-overall');
+      const message = document.createElement('span');
+      const units = drift.units || [];
+      if (!drift.enabled) {
+        message.textContent = `Drift monitoring is off: ${drift.error || 'no reference configured'}.`;
+      } else if (drift.status === 'DRIFT') {
+        message.textContent = 'Material drift detected. Review before trusting new entries.';
+      } else if (drift.status === 'WATCH') {
+        message.textContent = 'Early warning. Results are weaker than the backtest usually produces.';
+      } else if (units.every(unit => unit.status === 'NO_DATA')) {
+        message.textContent = 'No closed P1/P2 trades yet.';
+      } else {
+        message.textContent = 'Live trades are consistent with the validated backtest edge.';
+      }
+      overall.replaceChildren(driftChip(drift.status), message);
+      document.querySelector('#drift-updated').textContent = drift.generated_at ? `Checked ${new Date(drift.generated_at).toLocaleString()}` : '—';
+      const errors = document.querySelector('#drift-errors');
+      errors.hidden = !(drift.errors || []).length;
+      errors.textContent = (drift.errors || []).length ? `Some trades could not be read:\n${drift.errors.join('\n')}` : '';
+
+      const box = document.querySelector('#drift-units');
+      box.replaceChildren();
+      units.forEach(unit => {
+        const card = document.createElement('div');
+        card.className = `drift-unit ${({ WATCH: 'watch', DRIFT: 'drift' })[unit.status] || ''}`;
+        const head = document.createElement('div');
+        head.className = 'drift-unit-head';
+        const title = document.createElement('strong');
+        title.textContent = `${unit.label} · ${unit.trades} live trade${unit.trades === 1 ? '' : 's'}`;
+        head.append(title, driftChip(unit.status));
+        card.appendChild(head);
+
+        const table = document.createElement('table');
+        table.className = 'drift-metrics';
+        const live = unit.live || {};
+        const ref = unit.reference || {};
+        [['', 'Live', 'Backtest'],
+         ['Trades', unit.trades, ref.trades],
+         ['Win rate', fmtPct(live.win_rate), fmtPct(ref.win_rate)],
+         ['Average result', fmtR(live.mean_r), fmtR(ref.mean_r)],
+         ['Average win', fmtR(live.average_win_r), fmtR(ref.average_win_r)],
+         ['Average loss', fmtR(live.average_loss_r), fmtR(ref.average_loss_r)],
+         ['Total', fmtR(live.total_r), '—']].forEach((row, index) => {
+          const tr = document.createElement('tr');
+          row.forEach(value => {
+            const cell = document.createElement(index === 0 ? 'th' : 'td');
+            cell.textContent = value ?? '—';
+            tr.appendChild(cell);
+          });
+          table.appendChild(tr);
+        });
+        card.appendChild(table);
+
+        (unit.tests || []).forEach(test => {
+          const row = document.createElement('div');
+          row.className = 'drift-test';
+          const testHead = document.createElement('div');
+          testHead.className = 'drift-test-head';
+          const name = document.createElement('span');
+          name.textContent = test.name;
+          testHead.append(name, driftChip(test.status));
+          const value = document.createElement('div');
+          value.className = 'drift-test-value';
+          const percent = test.name.includes('percentile');
+          const show = v => percent ? fmtPct(v) : v;
+          value.textContent = `now ${show(test.value)} · watch at ${percent ? '≤' : '≥'} ${show(test.watch)} · drift at ${percent ? '≤' : '≥'} ${show(test.drift)}`;
+          const detail = document.createElement('div');
+          detail.className = 'drift-test-detail';
+          detail.textContent = test.detail;
+          row.append(testHead, value, detail);
+          card.appendChild(row);
+        });
+        if (!unit.tests?.length) {
+          const none = document.createElement('div');
+          none.className = 'drift-test-detail';
+          none.textContent = 'No closed trades on this pair yet.';
+          card.appendChild(none);
+        }
+        const foot = document.createElement('div');
+        foot.className = 'drift-footnote';
+        const gone = unit.median_detection_trades, severe = unit.median_detection_severe_trades;
+        foot.textContent = `Detection speed: if this edge vanished completely, DRIFT would typically fire after ~${gone ?? '>2000'} trades; if trades averaged −0.5R (a severe break), after ~${severe ?? '—'}.`;
+        card.appendChild(foot);
+        box.appendChild(card);
+      });
+
+      const samples = [...(drift.samples || [])].reverse();
+      const body = document.querySelector('#drift-samples-body');
+      body.replaceChildren();
+      document.querySelector('#drift-samples-wrap').hidden = !samples.length;
+      document.querySelector('#drift-samples-empty').hidden = Boolean(samples.length);
+      document.querySelector('#drift-sample-count').textContent = `${samples.length} trade${samples.length === 1 ? '' : 's'}`;
+      const cell = (text, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; return td; };
+      const price = (value, instrument) => value == null ? '—' : Number(value).toFixed((instrument || '').includes('JPY') ? 3 : 5);
+      samples.forEach(sample => {
+        const tr = document.createElement('tr');
+        const r = Number(sample.r);
+        tr.append(
+          cell(sample.close_time ? new Date(sample.close_time).toLocaleString() : '—', 'time-col'),
+          cell(`${sample.account_name} · ${sample.account}`),
+          cell((sample.instrument || '').replace('_', '/'), 'instrument-col'),
+          cell(sample.profile ? `P${sample.profile}` : '—'),
+          cell(sample.side),
+          cell(price(sample.entry_price, sample.instrument), 'mono-val'),
+          cell(price(sample.initial_stop, sample.instrument), 'mono-val'),
+          cell(price(sample.close_price, sample.instrument), 'mono-val'),
+          cell(fmtR(r), r < 0 ? 'mono-val pl-negative' : 'mono-val pl-positive'),
+        );
+        body.appendChild(tr);
+      });
+    };
+    let driftLoadedOnce = false;
+    const loadDrift = async (refresh = false) => {
+      const button = document.querySelector('#drift-refresh');
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/drift${refresh ? '?refresh=1' : ''}`, {cache: 'no-store'});
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Drift check failed');
+        driftLoadedOnce = true;
+        renderDrift(body);
+      } catch (error) { toast(error.message, true); }
+      finally { button.disabled = false; }
+    };
+    document.querySelector('#drift-refresh').addEventListener('click', () => loadDrift(true));
+    let reportSelection = null;
+    let reportAccountsSignature = null;
+    let reportAvailableIds = [];
+    let reportLoadedOnce = false;
+    let reportAccountsById = new Map();
+    const signedMoney = (value, currency) => {
+      const number = Number(value || 0);
+      return `${number > 0 ? '+' : ''}${number.toFixed(2)}${currency ? ` ${currency}` : ''}`;
+    };
+    const heldFor = (open, close) => {
+      if (!open || !close) return '—';
+      const minutes = Math.max(0, Math.round((new Date(close) - new Date(open)) / 60000));
+      const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), mins = minutes % 60;
+      return days ? `${days}d ${hours}h` : hours ? `${hours}h ${mins}m` : `${mins}m`;
+    };
+    const showTab = name => {
+      document.querySelectorAll('.tab-button').forEach(button => {
+        const active = button.dataset.tabTarget === name;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.tab-panel').forEach(panel => { panel.hidden = panel.dataset.tab !== name; });
+      if (name === 'reports' && !reportLoadedOnce && reportSelection && reportSelection.size) loadReport();
+      if (name === 'warnings') loadDrift();
+    };
+    const updateReportCurrencies = () => {
+      const select = document.querySelector('#report-currency');
+      const current = select.value;
+      const currencies = [...new Set([...(reportSelection || [])]
+        .map(id => reportAccountsById.get(id)?.currency).filter(Boolean))].sort();
+      select.replaceChildren(...currencies.map(code => {
+        const option = document.createElement('option');
+        option.value = code;
+        option.textContent = code;
+        return option;
+      }));
+      select.disabled = !currencies.length;
+      if (currencies.includes(current)) select.value = current;
+    };
+    const renderReportAccounts = accounts => {
+      const signature = JSON.stringify(accounts.map(a => [a.account_id, a.available, a.name, a.currency]));
+      if (signature === reportAccountsSignature) return;
+      reportAccountsSignature = signature;
+      reportAvailableIds = accounts.filter(a => a.available).map(a => a.account_id);
+      reportAccountsById = new Map(accounts.map(a => [a.account_id, a]));
+      if (reportSelection === null) reportSelection = new Set(reportAvailableIds);
+      const box = document.querySelector('#report-accounts');
+      box.replaceChildren();
+      if (!accounts.length) {
+        const note = document.createElement('span');
+        note.className = 'report-muted';
+        note.textContent = 'No accounts are visible to this API token.';
+        box.appendChild(note);
+        return;
+      }
+      accounts.forEach(account => {
+        const label = document.createElement('label');
+        label.className = `report-account${account.available ? '' : ' unavailable'}`;
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = account.account_id;
+        input.disabled = !account.available;
+        input.checked = account.available && reportSelection.has(account.account_id);
+        input.addEventListener('change', () => {
+          if (input.checked) reportSelection.add(account.account_id); else reportSelection.delete(account.account_id);
+          updateReportCurrencies();
+        });
+        const name = document.createElement('span');
+        name.textContent = `${account.name}${account.currency ? ` · ${account.currency}` : ''}`;
+        const id = document.createElement('small');
+        id.textContent = account.masked_account_id;
+        label.title = account.available ? '' : 'API access unavailable for this account';
+        label.append(input, name, id);
+        box.appendChild(label);
+      });
+      updateReportCurrencies();
+    };
+    const reportCard = (title, summary, currency, extraClass, error, converted) => {
+      const card = document.createElement('div');
+      card.className = `report-card${extraClass ? ` ${extraClass}` : ''}`;
+      const label = document.createElement('div');
+      label.className = 'label';
+      label.textContent = title;
+      const net = document.createElement('div');
+      net.className = `report-net ${summary.net_pl < 0 ? 'pl-negative' : summary.net_pl > 0 ? 'pl-positive' : ''}`;
+      net.textContent = signedMoney(summary.net_pl, currency);
+      const meta = document.createElement('div');
+      meta.className = 'report-meta';
+      const winRate = summary.trade_count ? Math.round((summary.wins / summary.trade_count) * 100) : 0;
+      meta.textContent = summary.trade_count
+        ? `${summary.trade_count} trade${summary.trade_count === 1 ? '' : 's'} · ${summary.wins}W / ${summary.losses}L · ${winRate}% won\nP/L ${signedMoney(summary.realized_pl)} · financing ${signedMoney(summary.financing)}`
+        : 'No closed trades';
+      meta.style.whiteSpace = 'pre-line';
+      card.append(label, net, meta);
+      if (converted) {
+        const line = document.createElement('div');
+        line.className = 'report-converted';
+        line.textContent = `≈ ${signedMoney(converted.summary.net_pl, converted.currency)}`;
+        card.appendChild(line);
+      }
+      if (error) {
+        const failure = document.createElement('div');
+        failure.className = 'report-error';
+        failure.textContent = error;
+        card.appendChild(failure);
+      }
+      return card;
+    };
+    const renderReport = report => {
+      const summaryBox = document.querySelector('#report-summary');
+      summaryBox.replaceChildren();
+      const reporting = report.reporting;
+      const totals = reporting ? [] : (report.totals || []);
+      if (reporting) {
+        const foreign = Object.keys(reporting.rates).filter(code => code !== reporting.currency);
+        const partial = Object.keys(reporting.unconverted || {}).length > 0;
+        summaryBox.appendChild(reportCard(
+          `All selected · in ${reporting.currency}${partial ? ' (partial)' : ''}`,
+          reporting.summary, reporting.currency, 'combined',
+          partial ? `Could not convert ${Object.keys(reporting.unconverted).join(', ')}; excluded from this total.` : null,
+        ));
+        if (foreign.length) {
+          const note = document.createElement('div');
+          note.className = 'report-card';
+          const text = document.createElement('div');
+          text.className = 'report-meta';
+          text.style.whiteSpace = 'pre-line';
+          const rates = foreign.map(code => `1 ${code} = ${Number(reporting.rates[code]).toFixed(4)} ${reporting.currency}`).join('\n');
+          text.textContent = `Converted at the current OANDA mid rate (${new Date(reporting.rates_at).toLocaleTimeString()}):\n${rates}\nPast trades are not converted at their close-time rate.`;
+          note.appendChild(text);
+          summaryBox.appendChild(note);
+        }
+      }
+      totals.forEach(total => {
+        const title = totals.length === 1 ? `All selected · ${total.currency}` : `All ${total.currency} accounts`;
+        summaryBox.appendChild(reportCard(title, total, total.currency, 'combined'));
+      });
+      if (totals.length > 1) {
+        const note = document.createElement('div');
+        note.className = 'report-card';
+        const text = document.createElement('div');
+        text.className = 'report-meta';
+        text.textContent = 'Selected accounts use different home currencies, so totals are shown per currency rather than summed.';
+        note.appendChild(text);
+        summaryBox.appendChild(note);
+      }
+      (report.accounts || []).forEach(account => {
+        const converted = reporting && account.summary_reporting && account.currency !== reporting.currency
+          ? { summary: account.summary_reporting, currency: reporting.currency } : null;
+        summaryBox.appendChild(reportCard(`${account.name} · ${account.masked_account_id}`, account.summary, account.currency, '', account.error, converted));
+      });
+
+      const rows = (report.accounts || []).flatMap(account => (account.trades || []).map(trade => ({ ...trade, account })));
+      rows.sort((a, b) => new Date(b.close_time || 0) - new Date(a.close_time || 0));
+      document.querySelector('#report-converted-head').textContent = reporting ? `Realized P/L (${reporting.currency})` : 'Realized P/L (converted)';
+      const body = document.querySelector('#report-body');
+      const wrap = document.querySelector('#report-table-wrap');
+      const empty = document.querySelector('#report-empty');
+      body.replaceChildren();
+      wrap.hidden = !rows.length;
+      empty.hidden = Boolean(rows.length);
+      empty.textContent = 'No closed trades on the selected subaccounts.';
+      const cell = (text, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; return td; };
+      const price = (value, instrument) => value == null ? '—' : Number(value).toFixed((instrument || '').includes('JPY') ? 3 : 5);
+      rows.forEach(t => {
+        const pl = t.realized_pl == null ? null : Number(t.realized_pl);
+        const tr = document.createElement('tr');
+        const sideTd = document.createElement('td');
+        const sideSpan = document.createElement('span');
+        sideSpan.className = `side-chip ${t.side === 'BUY' ? 'side-buy' : 'side-sell'}`;
+        sideSpan.textContent = t.side === 'BUY' ? '▲ BUY' : '▼ SELL';
+        sideTd.appendChild(sideSpan);
+        const managedTd = document.createElement('td');
+        const tag = document.createElement('span');
+        tag.className = `managed-tag ${t.managed ? 'yes' : 'no'}`;
+        tag.textContent = t.managed ? `P${t.profile} · ${t.magic}` : 'Unmanaged';
+        managedTd.appendChild(tag);
+        tr.append(
+          cell(`${t.account.name} · ${t.account.masked_account_id}`),
+          cell(t.instrument ? t.instrument.replace('_', '/') : '—', 'instrument-col'),
+          sideTd,
+          cell(t.units != null ? Number(t.units).toLocaleString() : '—', 'mono-val'),
+          cell(price(t.entry_price, t.instrument), 'mono-val'),
+          cell(price(t.close_price, t.instrument), 'mono-val'),
+          cell(pl == null ? '—' : signedMoney(pl, t.account.currency), pl == null ? 'mono-val' : pl < 0 ? 'mono-val pl-negative' : 'mono-val pl-positive'),
+          cell(t.realized_pl_reporting == null ? '—' : signedMoney(t.realized_pl_reporting, reporting?.currency),
+            t.realized_pl_reporting == null ? 'mono-val' : t.realized_pl_reporting < 0 ? 'mono-val pl-negative' : 'mono-val pl-positive'),
+          cell(t.financing == null ? '—' : signedMoney(t.financing), 'mono-val'),
+          cell(t.close_reason || '—'),
+          cell(t.open_time ? new Date(t.open_time).toLocaleString() : '—', 'time-col'),
+          cell(t.close_time ? new Date(t.close_time).toLocaleString() : '—', 'time-col'),
+          cell(heldFor(t.open_time, t.close_time), 'mono-val'),
+          managedTd,
+        );
+        body.appendChild(tr);
+      });
+    };
+    const loadReport = async () => {
+      const ids = [...(reportSelection || [])];
+      if (!ids.length) { toast('Select at least one subaccount', true); return; }
+      const button = document.querySelector('#report-load');
+      const status = document.querySelector('#report-updated');
+      button.disabled = true;
+      status.textContent = 'Loading…';
+      try {
+        const currency = document.querySelector('#report-currency').value;
+        const query = `accounts=${encodeURIComponent(ids.join(','))}${currency ? `&currency=${encodeURIComponent(currency)}` : ''}`;
+        const response = await fetch(`/api/reports/closed_trades?${query}`, {cache: 'no-store'});
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Report request failed');
+        reportLoadedOnce = true;
+        renderReport(body);
+        status.textContent = `Updated ${new Date(body.generated_at).toLocaleTimeString()}`;
+      } catch (error) {
+        status.textContent = 'Report failed';
+        toast(error.message, true);
+      } finally { button.disabled = false; }
+    };
+    document.querySelectorAll('.tab-button').forEach(button => {
+      button.addEventListener('click', () => showTab(button.dataset.tabTarget));
+    });
+    document.querySelector('#report-load').addEventListener('click', loadReport);
+    document.querySelector('#report-currency').addEventListener('change', () => { if (reportLoadedOnce) loadReport(); });
+    document.querySelector('#report-select-all').addEventListener('click', () => {
+      const everything = reportAvailableIds.length && reportAvailableIds.every(id => reportSelection?.has(id));
+      reportSelection = new Set(everything ? [] : reportAvailableIds);
+      document.querySelectorAll('#report-accounts input').forEach(input => { input.checked = !input.disabled && reportSelection.has(input.value); });
+      updateReportCurrencies();
+    });
+
     const renderAccounts = accountData => {
       const select = document.querySelector('#rule-account-select');
       if (!select.matches(':focus')) {
@@ -2280,6 +2717,11 @@
         const accountId = document.createElement('span');
         accountId.className = 'account-id'; accountId.textContent = account.account_id;
         accountName.appendChild(accountId);
+        const currencyLine = document.querySelector('#account-currency');
+        const currencyCode = document.createElement('strong');
+        currencyCode.textContent = account.currency || '—';
+        currencyLine.replaceChildren('Account currency: ', currencyCode);
+        document.querySelector('#positions-pl-head').textContent = account.currency ? `Unrealized P/L (${account.currency})` : 'Unrealized P/L';
         document.querySelector('#balance').textContent = money(account.balance, account.currency);
         document.querySelector('#nav').textContent = money(account.nav, account.currency);
         document.querySelector('#open-trades').textContent = account.open_trade_count ?? '—';
@@ -2333,6 +2775,12 @@
         renderAccounts(data.accounts);
         renderActivity(data.activity || []);
         renderPositions(data.open_positions || []);
+        renderReportAccounts(data.accounts?.rule_based || []);
+        renderDriftBadge(data.drift);
+        if (driftLoadedOnce && data.drift?.generated_at && data.drift.generated_at !== document.querySelector('#drift-updated').dataset.seen) {
+          document.querySelector('#drift-updated').dataset.seen = data.drift.generated_at;
+          if (!document.querySelector('[data-tab="warnings"]').hidden) loadDrift();
+        }
         document.querySelector('#positions-refresh').textContent = `Updated ${new Date().toLocaleTimeString()}`;
         document.querySelector('#refreshed').textContent = `Updated ${new Date().toLocaleTimeString()}`;
         firstLoad = false;

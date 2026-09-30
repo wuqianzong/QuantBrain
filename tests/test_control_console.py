@@ -80,6 +80,47 @@ class FakeBroker:
     def get_pending_orders(self):
         return []
 
+    closed_trade_requests = 0
+
+    def get_closed_trades(self, count=50):
+        self.closed_trade_requests += 1
+        return [
+            {
+                "id": "11",
+                "instrument": "EUR_USD",
+                "price": "1.14524",
+                "averageClosePrice": "1.13896",
+                "openTime": "2026-09-22T13:30:35Z",
+                "closeTime": "2026-09-23T17:50:27Z",
+                "initialUnits": "-1000",
+                "realizedPL": "7.9574",
+                "financing": "0.0293",
+                "clientExtensions": {"comment": "QuantBrain|m=63834|p=2"},
+                "stopLossOrder": {"price": "1.13774", "state": "FILLED"},
+                "takeProfitOrder": {"price": "1.13229", "state": "CANCELLED"},
+            },
+            {
+                "id": "5",
+                "instrument": "EUR_USD",
+                "price": "1.15418",
+                "averageClosePrice": "1.15408",
+                "openTime": "2026-09-14T10:40:11Z",
+                "closeTime": "2026-09-14T10:40:12Z",
+                "initialUnits": "1",
+                "realizedPL": "-0.0001",
+            },
+        ]
+
+
+    transaction_requests = 0
+
+    def get_transaction(self, transaction_id):
+        self.transaction_requests += 1
+        return {
+            "11": {"id": "11", "type": "ORDER_FILL", "orderID": "10"},
+            "10": {"id": "10", "type": "MARKET_ORDER", "stopLossOnFill": {"price": "1.14793"}},
+        }[str(transaction_id)]
+
 
 class MultiAccountFakeBroker(FakeBroker):
     def __init__(self, *, open_trades=None) -> None:
@@ -336,12 +377,15 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertIn("renderRulePairs", source)
         self.assertIn("Strategy Settings", source)
         self.assertIn("P1/P2 OANDA account", source)
-        self.assertIn("/api/accounts/rule_based", source)
-        self.assertIn("open-settings", source)
+        self.assertTrue(
+            'id="open-settings"' in source or ">Settings</button>" in source
+        )
         self.assertTrue(
             'id="open-strategies"' in source or ">Strategies</button>" in source
         )
-        self.assertIn("settingsDialog.showModal()", source)
+        self.assertTrue(
+            'settingsDialog.showModal()' in source or 'data-tab="settings"' in source
+        )
         self.assertNotIn("Profile 5 H3", source)
         self.assertIn("`ENTRY ${config.enabled ? 'ON' : 'OFF'}`", source)
         self.assertIn("Exit engine checked", source)
@@ -450,6 +494,181 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertEqual(status["last_transaction_id"], "3")
         self.assertIn("performance.account.snapshot", ledger)
         self.assertNotIn("001-999-1234567-001", ledger)
+
+    def test_closed_trade_report_maps_outcome_and_is_cached(self) -> None:
+        broker = FakeBroker(False)
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            account = broker.config.account_id
+            report = supervisor.closed_trade_report([account])
+            supervisor.closed_trade_report([account])
+            self.assertEqual(broker.closed_trade_requests, 1)
+            self.assertNotIn("closed_trades", supervisor.public_status())
+        history = report["accounts"][0]["trades"]
+        managed = next(t for t in history if t["trade_id"] == "11")
+        manual = next(t for t in history if t["trade_id"] == "5")
+        self.assertEqual(managed["side"], "SELL")
+        self.assertEqual(managed["units"], 1000.0)
+        self.assertEqual(managed["close_price"], "1.13896")
+        self.assertEqual(managed["close_reason"], "Stop loss")
+        self.assertEqual(managed["profile"], 2)
+        self.assertEqual(manual["side"], "BUY")
+        self.assertEqual(manual["close_reason"], "Closed")
+        self.assertFalse(manual["managed"])
+        summary = report["accounts"][0]["summary"]
+        self.assertEqual(summary["trade_count"], 2)
+        self.assertEqual(summary["wins"], 1)
+        self.assertAlmostEqual(summary["realized_pl"], 7.9573)
+        self.assertAlmostEqual(summary["net_pl"], 7.9866)
+
+    def test_closed_trade_report_reads_subaccounts_without_switching_trading(self) -> None:
+        class ReportBroker(MultiAccountFakeBroker):
+            def get_closed_trades(self, count=50):
+                suffix = self.config.account_id.rsplit("-", 1)[-1]
+                self.read_while_orders_allowed = self.config.allow_order_submission
+                profit = "7.50" if suffix == "001" else "-2.25"
+                return [{"id": suffix, "instrument": "EUR_USD", "initialUnits": "-1000",
+                         "realizedPL": profit, "financing": "0.10"}]
+
+        broker = ReportBroker()
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            trading_config = broker.config
+            report = supervisor.closed_trade_report(
+                ["001-999-1234567-001", "001-999-1234567-002"]
+            )
+            self.assertEqual(broker.config, trading_config)
+            self.assertFalse(broker.read_while_orders_allowed)
+            with self.assertRaises(ValueError):
+                supervisor.closed_trade_report(["001-999-9999999-001"])
+            with self.assertRaises(ValueError):
+                supervisor.closed_trade_report([])
+        by_account = {item["account_id"]: item for item in report["accounts"]}
+        self.assertEqual(by_account["001-999-1234567-001"]["currency"], "SGD")
+        self.assertEqual(by_account["001-999-1234567-002"]["summary"]["realized_pl"], -2.25)
+        totals = {item["currency"]: item for item in report["totals"]}
+        self.assertEqual(set(totals), {"SGD", "USD"})
+        self.assertEqual(totals["SGD"]["net_pl"], 7.6)
+
+    def test_closed_trade_report_converts_into_a_selected_account_currency(self) -> None:
+        from quantbrain.domain import Quote
+
+        class ConvertingBroker(MultiAccountFakeBroker):
+            def get_closed_trades(self, count=50):
+                suffix = self.config.account_id.rsplit("-", 1)[-1]
+                profit = "7.50" if suffix == "001" else "-2.00"
+                return [{"id": suffix, "instrument": "EUR_USD", "initialUnits": "-1000",
+                         "realizedPL": profit, "financing": "0.00"}]
+
+            def get_quote(self, instrument):
+                if instrument != "USD_SGD":
+                    raise ValueError(f"unknown instrument {instrument}")
+                return Quote(instrument, "now", 1.2890, 1.2892)
+
+        accounts = ["001-999-1234567-001", "001-999-1234567-002"]
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                ConvertingBroker(),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            in_sgd = supervisor.closed_trade_report(accounts, reporting_currency="SGD")
+            in_usd = supervisor.closed_trade_report(accounts, reporting_currency="USD")
+            with self.assertRaises(ValueError):
+                supervisor.closed_trade_report(accounts, reporting_currency="EUR")
+            unconverted = supervisor.closed_trade_report(accounts)
+        sgd = in_sgd["reporting"]
+        self.assertEqual(sgd["currency"], "SGD")
+        self.assertAlmostEqual(sgd["rates"]["USD"], 1.2891)
+        self.assertAlmostEqual(sgd["summary"]["net_pl"], 7.50 - 2.00 * 1.2891, places=4)
+        self.assertEqual(sgd["summary"]["trade_count"], 2)
+        usd_account = next(a for a in in_sgd["accounts"] if a["currency"] == "USD")
+        self.assertAlmostEqual(usd_account["trades"][0]["realized_pl_reporting"], -2.5782)
+        self.assertAlmostEqual(
+            in_usd["reporting"]["summary"]["net_pl"], 7.50 / 1.2891 - 2.00, places=4
+        )
+        self.assertNotIn("reporting", unconverted)
+
+    def test_drift_monitor_samples_managed_trades_in_r_and_caches_them(self) -> None:
+        import json as _json
+
+        broker = FakeBroker(False)
+        with tempfile.TemporaryDirectory() as directory:
+            reference = Path(directory) / "reference.json"
+            reference.write_text(_json.dumps({
+                "schema_version": 1,
+                "references": {"EUR_USD": {"net_r": [2.0, -1.0, -1.0, 2.0, -1.0] * 40}},
+            }))
+            samples_path = Path(directory) / "samples.json"
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+                drift_reference_path=reference,
+                drift_samples_path=samples_path,
+            )
+            self.assertEqual(supervisor.drift_summary()["status"], "PENDING")
+            trading_config = broker.config
+            result = supervisor.refresh_drift()
+            self.assertEqual(broker.config, trading_config)
+            self.assertEqual(broker.transaction_requests, 2)
+            supervisor.refresh_drift()
+            self.assertEqual(broker.transaction_requests, 2)
+            self.assertIn("11", samples_path.read_text())
+            self.assertEqual(supervisor.public_status()["drift"]["status"], "OK")
+        self.assertTrue(result["enabled"])
+        self.assertEqual([sample["trade_id"] for sample in result["samples"]], ["11"])
+        self.assertAlmostEqual(result["samples"][0]["r"], 2.3346, places=4)
+        self.assertEqual(result["units"][0]["key"], "EUR_USD")
+        self.assertEqual(result["units"][0]["trades"], 1)
+
+    def test_drift_monitor_reports_when_reference_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+                drift_reference_path=Path(directory) / "missing.json",
+            )
+            result = supervisor.refresh_drift()
+        self.assertFalse(result["enabled"])
+        self.assertIn("drift reference unavailable", result["error"])
+
+    def test_drift_status_change_is_recorded_in_activity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            unit = {"key": "EUR_USD", "label": "EUR/USD", "trades": 60, "status": "DRIFT",
+                    "tests": [{"name": "Edge decay (CUSUM)", "status": "DRIFT"}]}
+            supervisor._record_drift_changes({"units": [unit]})
+            supervisor._record_drift_changes({"units": [unit]})
+            activity = [item for item in supervisor.public_status()["activity"] if item["source"] == "strategy_drift"]
+        self.assertEqual(len(activity), 1)
+        self.assertEqual(activity[0]["level"], "WARNING")
+        self.assertIn("Strategy drift DRIFT on EUR/USD", activity[0]["message"])
 
     def test_open_positions_reports_managed_and_unmanaged_trades(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
