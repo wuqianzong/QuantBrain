@@ -148,6 +148,16 @@ pairs negative in one window or the other. H1: -0.045 R (t -2.1) and -0.063 R (t
 Conclusion: the pattern has a 57-60% hit rate against a target smaller than its stop, which
 nets to zero on H4 and to a loss on H1.
 
+**2026-09-30 causal correction and expansion.** The original implementation did not retain
+the later bar on which each historical pivot became knowable. A replacement study records
+that confirmation bar explicitly, confirms reversals from completed closes, executes only
+at the next bar, adds M15 and D1, separates design/validation/final-test periods, and uses
+matched random entries. The result is stronger: every selected timeframe is negative after
+costs in validation and the 2024-2026 final test. H4 final-test mean is -0.068 R over 287
+trades; H1 is -0.114 R over 304; M15 is -0.038 R over 301; D1 is -0.182 R over 109.
+No pair is stable across all three periods. See
+[W/M double-pattern edge study](wm-double-pattern-edge-study.md).
+
 ## 5. Diagnostics that explain the negatives
 
 - **Cost curve.** The multi-timeframe breakout at 0x, 0.2x, 0.5x, 1.0x the
