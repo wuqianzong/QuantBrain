@@ -96,14 +96,15 @@ cherry-picking. GBP/USD H4 was another weak lead (+0.108 R, random-entry
 
 ## Practical use
 
-The shape can remain a descriptive feature inside a broader model. The next
-legitimate question is conditional: does a confirmed W/M improve an already
-valid trend or reversal entry when combined with regime, momentum, volatility,
-session and higher-timeframe context? That test must compare the existing
-strategy with and without the feature on exactly the same candidate entries.
+The shape can remain a descriptive feature inside a broader independent W/M
+model. The next legitimate question is conditional: does a confirmed W/M
+improve a reversal entry when combined with regime, momentum, volatility,
+session and higher-timeframe context? It should not be deployed as a standalone
+strategy based on this evidence.
 
-It should not be added to P1/P2 as an entry rule, exit rule or live filter based
-on this evidence.
+The independent follow-up with RSI and MACD confirmation is documented in
+[W/M strategy with RSI and MACD confirmation](wm-rsi-macd-study.md). Those
+indicators reduce some losses but do not produce a stable positive strategy.
 
 ## Reproducibility
 
