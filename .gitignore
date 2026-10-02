@@ -11,3 +11,10 @@ runtime/
 artifacts/
 *.csv
 Live_Inference_Dump.jsonl
+
+# Banking chatbot: its own repository (github.com/wuqianzong/AgenticBanking)
+agent/chatbot/
+# Telegram assistant: secrets and runtime state
+agent/assistant/.env
+agent/assistant/.gemini_keys
+agent/assistant/state/
