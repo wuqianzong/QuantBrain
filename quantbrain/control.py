@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from quantbrain.fileio import replace_file
 from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
 
@@ -297,7 +298,7 @@ class StrategyControlStore:
         temporary.write_text(
             json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-        temporary.replace(self.path)
+        replace_file(temporary, self.path)
 
     def _append_audit(self, record: Mapping[str, Any]) -> None:
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)

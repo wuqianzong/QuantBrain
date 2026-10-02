@@ -24,6 +24,7 @@ import pandas as pd
 
 from quantbrain.brokers.oanda import OandaBroker, OandaConfig
 from quantbrain.domain import Candle, OrderSide
+from quantbrain.fileio import replace_file
 from quantbrain.market.indicators import atr, bollinger_bands, rsi
 from quantbrain.observability import (
     configure_logging,
@@ -227,7 +228,7 @@ class ShadowStateStore:
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
         serialized = json.dumps(payload, indent=2) + "\n"
         temporary.write_text(serialized, encoding="utf-8")
-        temporary.replace(self.path)
+        replace_file(temporary, self.path)
         self._append_audit_record(
             payload["updated_at"], hashlib.sha256(serialized.encode("utf-8")).hexdigest()
         )

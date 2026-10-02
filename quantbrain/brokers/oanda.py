@@ -492,6 +492,32 @@ class OandaBroker(BrokerAdapter):
             raise BrokerError("OANDA openTrades response is invalid")
         return [trade for trade in trades if isinstance(trade, dict)]
 
+    def get_transaction(self, transaction_id: str) -> Mapping[str, Any]:
+        response = self._request(
+            "GET",
+            f"/accounts/{urllib.parse.quote(self.config.account_id, safe='-')}/transactions/"
+            f"{urllib.parse.quote(str(transaction_id), safe='')}",
+        )
+        transaction = response.get("transaction")
+        if not isinstance(transaction, dict):
+            raise BrokerError("OANDA transaction response is invalid")
+        return transaction
+
+    def get_closed_trades(self, count: int = 50) -> list[Mapping[str, Any]]:
+        """Most recently closed trades, newest first."""
+
+        if count < 1 or count > 500:
+            raise ValueError("closed-trade count must be between 1 and 500")
+        response = self._request(
+            "GET",
+            f"/accounts/{urllib.parse.quote(self.config.account_id, safe='-')}/trades",
+            query={"state": "CLOSED", "count": count},
+        )
+        trades = response.get("trades", [])
+        if not isinstance(trades, list):
+            raise BrokerError("OANDA trades response is invalid")
+        return [trade for trade in trades if isinstance(trade, dict)]
+
     def get_pending_orders(self) -> list[Mapping[str, Any]]:
         response = self._request(
             "GET",

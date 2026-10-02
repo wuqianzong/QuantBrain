@@ -56,6 +56,8 @@ class FakeTransport:
             }
         if "/openTrades" in url:
             return {"trades": [{"id": "7"}]}
+        if "state=CLOSED" in url:
+            return {"trades": [{"id": "5", "state": "CLOSED"}]}
         if "/pendingOrders" in url:
             return {"orders": [{"id": "8"}]}
         if method == "POST":
@@ -214,6 +216,17 @@ class OandaBrokerTests(unittest.TestCase):
         self.assertEqual(json.loads(transport.calls[-1]["body"]), {"units": "ALL"})
         broker.cancel_order("8")
         self.assertTrue(transport.calls[-1]["url"].endswith("/orders/8/cancel"))
+
+    def test_reads_recent_closed_trades(self) -> None:
+        transport = FakeTransport()
+        broker = OandaBroker(OandaConfig("account", "secret"), transport)
+        self.assertEqual(broker.get_closed_trades(20)[0]["id"], "5")
+        url = transport.calls[-1]["url"]
+        self.assertIn("/accounts/account/trades?", url)
+        self.assertIn("state=CLOSED", url)
+        self.assertIn("count=20", url)
+        with self.assertRaises(ValueError):
+            broker.get_closed_trades(501)
 
     def test_backfills_client_extensions_on_an_untagged_open_trade(self) -> None:
         transport = FakeTransport()

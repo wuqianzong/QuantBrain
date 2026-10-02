@@ -10,8 +10,9 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
+from quantbrain.fileio import replace_file
 from quantbrain.observability import log_event
 
 
@@ -71,6 +72,10 @@ class OandaPerformanceMonitor:
         self._last_capture_monotonic: float | None = None
         self.last_capture_at: str | None = None
         self.last_error: str | None = None
+        # Optional hook called with each recorded transaction (for operator
+        # notifications). It must not be able to break transaction capture.
+        self.on_transaction: Callable[[Mapping[str, Any]], None] | None = None
+        self.currency: str | None = None
 
     def register_actions(
         self,
@@ -127,6 +132,7 @@ class OandaPerformanceMonitor:
             return False
 
         account = self.broker.get_account_summary()
+        self.currency = account.get("currency") or self.currency
         captured_at = _utc_now()
         nav = _number(account.get("NAV"))
         if nav is not None:
@@ -342,6 +348,17 @@ class OandaPerformanceMonitor:
                 **{key: value for key, value in record.items() if key not in {"event", "timestamp"}},
             )
             self._append_ledger(record)
+            if self.on_transaction is not None:
+                try:
+                    self.on_transaction(record)
+                except Exception as exc:  # noqa: BLE001 - notifications never break capture
+                    log_event(
+                        LOGGER,
+                        logging.WARNING,
+                        "performance.transaction_hook.failed",
+                        error_type=type(exc).__name__,
+                        error=str(exc),
+                    )
             if opened and opened.get("trade_id"):
                 trade_id = str(opened["trade_id"])
                 self.state.trade_contexts[trade_id] = {
@@ -496,7 +513,7 @@ class OandaPerformanceMonitor:
             "order_contexts": self.state.order_contexts,
         }
         temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, self.state_path)
+        replace_file(temporary, self.state_path)
 
     def _linked_trade_context(
         self,

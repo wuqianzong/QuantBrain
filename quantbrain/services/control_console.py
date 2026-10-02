@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-import fcntl
 import hashlib
 import html
 import ipaddress
@@ -19,10 +18,11 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Mapping
-from urllib.parse import urlparse
+from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import parse_qs, urlparse
 
 from quantbrain.brokers.oanda import OandaBroker, OandaConfig
+from quantbrain.fileio import replace_file
 from quantbrain.control import STRATEGY_IDS, StrategyControlStore
 from quantbrain.observability import (
     configure_logging,
@@ -30,8 +30,16 @@ from quantbrain.observability import (
     logging_settings_from_environment,
     set_static_log_context,
 )
+from quantbrain.notifications import (
+    Notifier,
+    action_notifications,
+    exit_update_message,
+    notifier_from_environment,
+    transaction_notifications,
+)
 from quantbrain.performance import OandaPerformanceMonitor
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings, OandaH3ShadowTrader
+from quantbrain.strategy_drift import STATUS_RANK, DriftMonitor, trade_r
 from quantbrain.services.oanda_multi_currency_trend import OandaMultiCurrencyTrendTrader
 from quantbrain.services.oanda_rule_based_trend import (
     OandaRuleBasedTrendTrader,
@@ -45,8 +53,15 @@ from quantbrain.strategies.rule_based_trend_presets import (
     load_rule_based_portfolio,
 )
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 
 LOGGER = logging.getLogger("quantbrain.control_console")
+# Transactions older than this are history being replayed, not news to notify.
+_NOTIFY_MAX_TRANSACTION_AGE_SECONDS = 1800
 STATIC_DIR = Path(__file__).resolve().parents[1] / "console_static"
 
 
@@ -67,6 +82,61 @@ def _account_state_path(path: Path, account_id: str, default_account_id: str) ->
         return path
     suffix = "".join(character.lower() for character in account_id if character.isalnum())[-12:]
     return path.with_name(f"{path.stem}.{suffix}{path.suffix}")
+
+
+def _dependent_state(trade: Mapping[str, Any], field: str) -> str | None:
+    order = trade.get(field)
+    return order.get("state") if isinstance(order, Mapping) else None
+
+
+def _closed_trade_row(trade: Mapping[str, Any]) -> dict[str, Any]:
+    identity = _trade_identity(trade)
+    magic = identity[1] if identity else None
+    profile = _profile_for_magic(magic) if magic is not None else None
+    initial_units = float(trade.get("initialUnits", 0.0))
+    if _dependent_state(trade, "stopLossOrder") == "FILLED":
+        close_reason = "Stop loss"
+    elif _dependent_state(trade, "takeProfitOrder") == "FILLED":
+        close_reason = "Take profit"
+    else:
+        close_reason = "Closed"
+    return {
+        "trade_id": trade.get("id"),
+        "instrument": trade.get("instrument"),
+        "side": "BUY" if initial_units > 0 else "SELL",
+        "units": abs(initial_units),
+        "entry_price": trade.get("price"),
+        "close_price": trade.get("averageClosePrice"),
+        "open_time": trade.get("openTime"),
+        "close_time": trade.get("closeTime"),
+        "realized_pl": trade.get("realizedPL"),
+        "financing": trade.get("financing"),
+        "close_reason": close_reason,
+        "profile": profile,
+        "magic": magic,
+        "managed": profile is not None,
+    }
+
+
+def _trade_summary(trades: list[Mapping[str, Any]]) -> dict[str, Any]:
+    realized = sum(float(item.get("realized_pl") or 0.0) for item in trades)
+    financing = sum(float(item.get("financing") or 0.0) for item in trades)
+    wins = sum(1 for item in trades if float(item.get("realized_pl") or 0.0) > 0)
+    return {
+        "trade_count": len(trades),
+        "wins": wins,
+        "losses": len(trades) - wins,
+        "realized_pl": round(realized, 4),
+        "financing": round(financing, 4),
+        "net_pl": round(realized + financing, 4),
+    }
+
+
+def _convert_summary(summary: Mapping[str, Any], rate: float) -> dict[str, Any]:
+    converted = dict(summary)
+    for field in ("realized_pl", "financing", "net_pl"):
+        converted[field] = round(float(summary[field]) * rate, 4)
+    return converted
 
 
 def _account_key(environment: str, account_id: str) -> str:
@@ -105,6 +175,9 @@ class PracticeStrategySupervisor:
         instance_id: str = "practice",
         live_trading_allowed: bool = False,
         maximum_order_units: float | None = None,
+        drift_reference_path: str | Path | None = None,
+        drift_samples_path: str | Path | None = None,
+        drift_poll_seconds: float = 900.0,
     ) -> None:
         if broker.config.environment != shadow_broker.config.environment:
             raise ValueError("rule and shadow brokers must use the same environment")
@@ -120,6 +193,10 @@ class PracticeStrategySupervisor:
         self.live_trading_allowed = bool(live_trading_allowed)
         self.maximum_order_units = maximum_order_units
         self.store = store
+        # Disabled until build_application configures channels from the environment.
+        self.notifier = Notifier()
+        # Per trade: the stop-loss / take-profit last reported, for throttled updates.
+        self._exit_notified: dict[str, dict[str, Any]] = {}
         self._base_rule_settings = rule_settings
         self._base_shadow_settings = shadow_settings
         self._rule_portfolio = rule_portfolio
@@ -163,6 +240,24 @@ class PracticeStrategySupervisor:
         self._activity: deque[dict[str, Any]] = deque(maxlen=100)
         self._account_cache: tuple[float, dict[str, Any]] | None = None
         self._accounts_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._closed_trades_cache: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
+        self._drift_poll_seconds = drift_poll_seconds
+        self._drift_samples_path = Path(
+            drift_samples_path or state_directory / "strategy_drift_samples.json"
+        )
+        self._drift_samples = self._load_drift_samples()
+        self._drift_result: dict[str, Any] | None = None
+        self._drift_statuses: dict[str, str] = {}
+        self._drift_refresh_lock = threading.Lock()
+        self._drift_monitor: DriftMonitor | None = None
+        self._drift_error: str | None = "no drift reference configured"
+        if drift_reference_path is not None:
+            try:
+                self._drift_monitor = DriftMonitor.from_file(drift_reference_path)
+                self._drift_error = None
+            except (OSError, ValueError, KeyError) as exc:
+                self._drift_error = f"drift reference unavailable: {exc}"
+        self._rate_cache: dict[tuple[str, str], tuple[float, float]] = {}
         # The broker write path remains available for protective exit management.
         # The independent setting on each rule trader gates new entries only.
         self.broker.config = replace(
@@ -192,8 +287,24 @@ class PracticeStrategySupervisor:
             )
         return OandaRuleBasedTrendTrader(self.broker, settings)
 
+    def _notify_transaction(self, record: Mapping[str, Any]) -> None:
+        for closed in record.get("trades_closed") or []:
+            getattr(self, "_exit_notified", {}).pop(str(closed.get("trade_id")), None)
+        # A first start replays the account history; only recent transactions are news.
+        try:
+            happened = datetime.fromisoformat(str(record.get("transaction_time"))[:26].replace("Z", "+00:00"))
+            if happened.tzinfo is None:
+                happened = happened.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - happened).total_seconds() > _NOTIFY_MAX_TRANSACTION_AGE_SECONDS:
+                return
+        except ValueError:
+            return
+        currency = self._performance_monitor.currency if hasattr(self, "_performance_monitor") else None
+        for category, severity, title, body in transaction_notifications(record, currency):
+            self.notifier.notify(category, severity, title, body)
+
     def _build_performance_monitor(self, account_id: str) -> OandaPerformanceMonitor:
-        return OandaPerformanceMonitor(
+        monitor = OandaPerformanceMonitor(
             self.broker,
             state_path=_account_state_path(
                 self._base_performance_state_path,
@@ -207,6 +318,8 @@ class PracticeStrategySupervisor:
             ledger_path=self._forward_ledger_path,
             bootstrap_transaction_id=self._performance_bootstrap_transaction_id,
         )
+        monitor.on_transaction = self._notify_transaction
+        return monitor
 
     def _pair_control_defaults(self) -> dict[str, dict[str, Any]]:
         if isinstance(self._rule_trader, OandaMultiCurrencyTrendTrader):
@@ -301,6 +414,23 @@ class PracticeStrategySupervisor:
                     "message": message,
                     "details": dict(details or {}),
                 }
+            )
+        self._notify_activity(source, level, message, details or {})
+
+    def _notify_activity(
+        self, source: str, level: str, message: str, details: Mapping[str, Any]
+    ) -> None:
+        """Forward entry switches and warnings to the operator's channels."""
+        if source == "control":
+            enabled = bool(details.get("enabled"))
+            self.notifier.notify(
+                "security", "warning" if enabled else "info",
+                "New entries ENABLED" if enabled else "New entries disabled", message,
+            )
+        elif level in {"WARNING", "ERROR"}:
+            self.notifier.notify(
+                "warning", "warning", f"{source.replace('_', ' ')} {level.lower()}", message,
+                dedupe_key=f"{source}:{level}:{message[:48]}",
             )
 
     def run_now(self, group: str) -> None:
@@ -497,6 +627,331 @@ class PracticeStrategySupervisor:
             )
         return positions
 
+    def closed_trade_report(
+        self,
+        account_ids: list[str],
+        *,
+        count: int = 100,
+        maximum_age: float = 60.0,
+        reporting_currency: str | None = None,
+    ) -> dict[str, Any]:
+        """Read-only closed-trade report across subaccounts; never changes trading."""
+
+        if not account_ids:
+            raise ValueError("select at least one account")
+        if len(account_ids) > 20:
+            raise ValueError("select at most 20 accounts")
+        if count < 1 or count > 500:
+            raise ValueError("count must be between 1 and 500")
+        authorized = {item["account_id"]: item for item in self.authorized_accounts()}
+        for account_id in account_ids:
+            if account_id not in authorized:
+                raise ValueError("account is not authorized by the current API token")
+        if reporting_currency is not None and reporting_currency not in {
+            authorized[account_id]["currency"] for account_id in account_ids
+        }:
+            raise ValueError(
+                "reporting currency must be the currency of a selected subaccount"
+            )
+        accounts: list[dict[str, Any]] = []
+        for account_id in dict.fromkeys(account_ids):
+            info = authorized[account_id]
+            entry: dict[str, Any] = {
+                "account_id": account_id,
+                "masked_account_id": info["masked_account_id"],
+                "name": info["name"],
+                "currency": info["currency"],
+            }
+            if not info.get("available"):
+                entry.update(trades=[], summary=_trade_summary([]),
+                             error="API access unavailable for this account")
+            else:
+                try:
+                    entry["trades"] = self._account_closed_trades(
+                        account_id, count, maximum_age
+                    )
+                except Exception as exc:
+                    entry.update(trades=[], error=str(exc))
+                entry["summary"] = _trade_summary(entry["trades"])
+            accounts.append(entry)
+        by_currency: dict[str, list[dict[str, Any]]] = {}
+        for entry in accounts:
+            if entry["trades"]:
+                by_currency.setdefault(str(entry["currency"]), []).extend(entry["trades"])
+        totals = [
+            {"currency": currency, **_trade_summary(trades)}
+            for currency, trades in sorted(by_currency.items())
+        ]
+        report: dict[str, Any] = {
+            "generated_at": _utc_now(),
+            "accounts": accounts,
+            "totals": totals,
+        }
+        if reporting_currency is not None:
+            report["reporting"] = self._convert_report(
+                accounts, reporting_currency, maximum_age
+            )
+        return report
+
+    def _convert_report(
+        self, accounts: list[dict[str, Any]], target: str, maximum_age: float
+    ) -> dict[str, Any]:
+        """Convert each account's closed-trade amounts at the current OANDA mid rate."""
+
+        rates: dict[str, float] = {}
+        unconverted: dict[str, str] = {}
+        for currency in sorted({str(entry["currency"]) for entry in accounts if entry["trades"]}):
+            try:
+                rates[currency] = self._conversion_rate(currency, target, maximum_age)
+            except Exception as exc:
+                unconverted[currency] = str(exc)
+        converted_trades: list[dict[str, Any]] = []
+        for entry in accounts:
+            rate = rates.get(str(entry["currency"]))
+            for trade in entry["trades"]:
+                for field in ("realized_pl", "financing"):
+                    value = trade.get(field)
+                    trade[f"{field}_reporting"] = (
+                        None if rate is None or value is None else round(float(value) * rate, 4)
+                    )
+            entry["summary_reporting"] = (
+                None if rate is None else _convert_summary(entry["summary"], rate)
+            )
+            if rate is not None:
+                converted_trades.extend(
+                    {
+                        "realized_pl": trade["realized_pl_reporting"],
+                        "financing": trade["financing_reporting"],
+                    }
+                    for trade in entry["trades"]
+                )
+        return {
+            "currency": target,
+            "rates": {currency: round(rate, 6) for currency, rate in rates.items()},
+            "rates_at": _utc_now(),
+            "summary": _trade_summary(converted_trades),
+            "unconverted": unconverted,
+        }
+
+    def _conversion_rate(self, source: str, target: str, maximum_age: float) -> float:
+        if source == target:
+            return 1.0
+        now = time.monotonic()
+        key = (source, target)
+        with self._lock:
+            cached = self._rate_cache.get(key)
+            if cached and now - cached[0] < maximum_age:
+                return cached[1]
+        rate = None
+        for instrument, inverse in ((f"{source}_{target}", False), (f"{target}_{source}", True)):
+            try:
+                quote = self.broker.get_quote(instrument)
+            except Exception:
+                continue
+            mid = (quote.bid + quote.ask) / 2
+            rate = 1 / mid if inverse else mid
+            break
+        if rate is None:
+            if "USD" in {source, target}:
+                raise ValueError(f"no OANDA price to convert {source} to {target}")
+            rate = self._conversion_rate(source, "USD", maximum_age) * self._conversion_rate(
+                "USD", target, maximum_age
+            )
+        with self._lock:
+            self._rate_cache[key] = (now, rate)
+        return rate
+
+    def _account_closed_trades(
+        self, account_id: str, count: int, maximum_age: float
+    ) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        key = (account_id, count)
+        with self._lock:
+            cached = self._closed_trades_cache.get(key)
+            if cached and now - cached[0] < maximum_age:
+                return [dict(item) for item in cached[1]]
+        with self._cycle_lock:
+            original = self.broker.config
+            self.broker.config = replace(
+                original, account_id=account_id, allow_order_submission=False
+            )
+            try:
+                trades = self.broker.get_closed_trades(count)
+            finally:
+                self.broker.config = original
+        rows = [_closed_trade_row(trade) for trade in trades]
+        with self._lock:
+            self._closed_trades_cache[key] = (now, rows)
+        return [dict(item) for item in rows]
+
+    def drift_status(self, *, refresh: bool = False) -> dict[str, Any]:
+        with self._lock:
+            cached = self._drift_result
+        if refresh or cached is None:
+            return self.refresh_drift()
+        return dict(cached)
+
+    def drift_summary(self) -> dict[str, Any]:
+        """Cached headline for the status poll; never calls the broker."""
+
+        with self._lock:
+            cached = self._drift_result
+        if cached is None:
+            return {"enabled": self._drift_monitor is not None, "status": "PENDING", "units": []}
+        return {
+            "enabled": cached["enabled"],
+            "status": cached["status"],
+            "generated_at": cached["generated_at"],
+            "units": [
+                {"key": unit["key"], "label": unit["label"], "status": unit["status"], "trades": unit["trades"]}
+                for unit in cached.get("units", [])
+            ],
+        }
+
+    def refresh_drift(self) -> dict[str, Any]:
+        """Re-read closed trades, convert them to R and re-run every drift test."""
+
+        with self._drift_refresh_lock:
+            return self._refresh_drift()
+
+    def _refresh_drift(self) -> dict[str, Any]:
+        if self._drift_monitor is None:
+            result = {
+                "enabled": False,
+                "status": "NO_DATA",
+                "generated_at": _utc_now(),
+                "error": self._drift_error,
+                "units": [],
+                "samples": [],
+                "errors": [],
+            }
+            with self._lock:
+                self._drift_result = result
+            return dict(result)
+        samples: list[dict[str, Any]] = []
+        errors: list[str] = []
+        changed = False
+        for account in self.authorized_accounts():
+            if not account.get("available"):
+                continue
+            account_id = account["account_id"]
+            try:
+                rows = self._account_closed_trades(account_id, 500, 300.0)
+            except Exception as exc:
+                errors.append(f"{account['masked_account_id']}: {exc}")
+                continue
+            for row in rows:
+                if not row["managed"] or row["instrument"] not in self._drift_monitor.instruments:
+                    continue
+                key = f"{account_id}:{row['trade_id']}"
+                sample = self._drift_samples.get(key)
+                if sample is None:
+                    try:
+                        initial_stop = self._initial_stop(account_id, str(row["trade_id"]))
+                        r_value = trade_r(
+                            row["side"],
+                            float(row["entry_price"]),
+                            float(row["close_price"]),
+                            initial_stop,
+                        )
+                    except Exception as exc:
+                        errors.append(
+                            f"{account['masked_account_id']} trade {row['trade_id']}: {exc}"
+                        )
+                        continue
+                    sample = {
+                        "account": account["masked_account_id"],
+                        "account_name": account["name"],
+                        "trade_id": row["trade_id"],
+                        "instrument": row["instrument"],
+                        "profile": row["profile"],
+                        "side": row["side"],
+                        "entry_price": row["entry_price"],
+                        "initial_stop": initial_stop,
+                        "close_price": row["close_price"],
+                        "close_time": row["close_time"],
+                        "r": round(r_value, 4),
+                    }
+                    self._drift_samples[key] = sample
+                    changed = True
+                samples.append(dict(sample))
+        if changed:
+            self._save_drift_samples()
+        evaluation = self._drift_monitor.evaluate(samples)
+        result = {
+            "enabled": True,
+            "generated_at": _utc_now(),
+            **evaluation,
+            "errors": errors,
+            "references": self._drift_monitor.provenance,
+        }
+        self._record_drift_changes(result)
+        with self._lock:
+            self._drift_result = result
+        return dict(result)
+
+    def _initial_stop(self, account_id: str, trade_id: str) -> float:
+        with self._cycle_lock:
+            original = self.broker.config
+            self.broker.config = replace(
+                original, account_id=account_id, allow_order_submission=False
+            )
+            try:
+                fill = self.broker.get_transaction(trade_id)
+                order = self.broker.get_transaction(str(fill["orderID"]))
+            finally:
+                self.broker.config = original
+        stop = order.get("stopLossOnFill") or {}
+        if stop.get("price") is None:
+            raise ValueError("entry order has no initial stop-loss")
+        return float(stop["price"])
+
+    def _record_drift_changes(self, result: Mapping[str, Any]) -> None:
+        for unit in result.get("units", []):
+            previous = self._drift_statuses.get(unit["key"], "OK")
+            current = unit["status"]
+            self._drift_statuses[unit["key"]] = current
+            if STATUS_RANK[current] == STATUS_RANK[previous]:
+                continue
+            worse = STATUS_RANK[current] > STATUS_RANK[previous]
+            failing = [test["name"] for test in unit["tests"] if test["status"] != "OK"]
+            message = (
+                f"Strategy drift {current} on {unit['label']}: "
+                + (", ".join(failing) if failing else "all tests back within range")
+                + f" ({unit['trades']} live trades)."
+            )
+            self.record_activity(
+                "strategy_drift", "WARNING" if worse else "INFO", message,
+                {"unit": unit["key"], "status": current, "previous": previous},
+            )
+            log_event(
+                LOGGER,
+                logging.WARNING if worse else logging.INFO,
+                "strategy_drift.status_changed",
+                unit=unit["key"],
+                status=current,
+                previous=previous,
+                trades=unit["trades"],
+                failing_tests=failing,
+            )
+
+    def _load_drift_samples(self) -> dict[str, dict[str, Any]]:
+        try:
+            payload = json.loads(self._drift_samples_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        samples = payload.get("samples") if isinstance(payload, dict) else None
+        return dict(samples) if isinstance(samples, dict) else {}
+
+    def _save_drift_samples(self) -> None:
+        self._drift_samples_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._drift_samples_path.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({"schema_version": 1, "samples": self._drift_samples}, indent=1, sort_keys=True),
+            encoding="utf-8",
+        )
+        replace_file(temporary, self._drift_samples_path)
+
     def public_status(self) -> dict[str, Any]:
         control = self.store.load()
         with self._lock:
@@ -521,6 +976,7 @@ class PracticeStrategySupervisor:
             "open_positions": self.open_positions(),
             "rule_pairs": self.rule_pair_status(),
             "performance_monitor": self.performance_monitor_status(),
+            "drift": self.drift_summary(),
             "safety": {
                 "practice_only": self.environment == "practice",
                 "live_instance": self.environment == "live",
@@ -593,6 +1049,7 @@ class PracticeStrategySupervisor:
     def _scheduler(self) -> None:
         next_rule = 0.0
         next_shadow = 0.0
+        next_drift = 0.0
         while not self._stop.is_set():
             state = self.store.load()
             strategies = state["strategies"]
@@ -658,6 +1115,18 @@ class PracticeStrategySupervisor:
                     self._statuses["profile_5_h3_shadow"].next_run_at = datetime.fromtimestamp(
                         time.time() + max(0.0, next_shadow - time.monotonic()), timezone.utc
                     ).isoformat().replace("+00:00", "Z")
+            if time.monotonic() >= next_drift:
+                try:
+                    self.refresh_drift()
+                except Exception as exc:
+                    log_event(
+                        LOGGER,
+                        logging.ERROR,
+                        "strategy_drift.refresh_failed",
+                        exc_info=True,
+                        error=str(exc),
+                    )
+                next_drift = time.monotonic() + self._drift_poll_seconds
             self._wake.wait(timeout=1.0)
             self._wake.clear()
 
@@ -811,6 +1280,41 @@ class PracticeStrategySupervisor:
                 continue
             source = "entry_management" if kind == "ENTRY" else "exit_management"
             self.record_activity(source, "INFO", message, dict(action))
+            self._notify_action(action)
+
+    def _notify_action(self, action: Mapping[str, Any], now: float | None = None) -> None:
+        """Message orders placed and stop-loss / take-profit changes.
+
+        Stop-loss changes can happen every cycle (the momentum stop follows the
+        forming H4 bar's ATR), so per trade an update is sent at once when the
+        exit state changes, otherwise at most every QB_NOTIFY_EXIT_UPDATE_MINUTES.
+        """
+        kind = action.get("kind")
+        if kind in {"ENTRY", "PENDING_CANCEL"}:
+            for category, severity, title, body in action_notifications(action):
+                self.notifier.notify(category, severity, title, body)
+            return
+        if kind != "EXIT_REPLACE" or action.get("dry_run"):
+            return
+        trade_id = str(action.get("trade_id"))
+        now = time.monotonic() if now is None else now
+        interval = float(os.getenv("QB_NOTIFY_EXIT_UPDATE_MINUTES", "30") or 30) * 60
+        previous = self._exit_notified.get(trade_id)
+        state_changed = previous is None or previous.get("reason") != action.get("reason")
+        if not state_changed and now - previous["sent_at"] < interval:
+            return
+        if previous and (previous.get("stop_loss"), previous.get("take_profit")) == (
+            action.get("stop_loss"), action.get("take_profit")
+        ) and not state_changed:
+            return
+        title, body = exit_update_message(action, previous)
+        if self.notifier.notify("transaction", "info", title, body):
+            self._exit_notified[trade_id] = {
+                "sent_at": now,
+                "reason": action.get("reason"),
+                "stop_loss": action.get("stop_loss"),
+                "take_profit": action.get("take_profit"),
+            }
 
     @staticmethod
     def _completed_activity(
@@ -1001,20 +1505,68 @@ class ConsoleApplication:
         return state
 
 
+_LOOPBACK_HOST_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler]:
     class ConsoleHandler(BaseHTTPRequestHandler):
         server_version = "QuantBrainConsole/0.1"
 
+        def _host_allowed(self) -> bool:
+            """Reject requests whose Host is not a loopback name (DNS-rebinding guard).
+
+            A hostile web page can point its own domain at 127.0.0.1; the
+            browser would then let it read this page and its control token.
+            Browsers always send the name they resolved in the Host header, so
+            accepting only loopback names closes that path. Any port is
+            allowed, so SSH tunnels to a different local port still work.
+            """
+
+            host = (self.headers.get("Host") or "").strip().lower()
+            name = host[1 : host.find("]")] if host.startswith("[") else host.split(":", 1)[0]
+            if name in _LOOPBACK_HOST_NAMES:
+                return True
+            self._json(HTTPStatus.FORBIDDEN, {"error": "requests must use a loopback host name"})
+            return False
+
         def do_GET(self) -> None:  # noqa: N802
+            if not self._host_allowed():
+                return
             path = urlparse(self.path).path
             if path == "/":
                 self._send(application.html(), "text/html; charset=utf-8")
             elif path == "/api/status":
                 self._json(HTTPStatus.OK, application.supervisor.public_status())
+            elif path == "/api/drift":
+                refresh = parse_qs(urlparse(self.path).query).get("refresh", ["0"])[0] == "1"
+                self._json(HTTPStatus.OK, application.supervisor.drift_status(refresh=refresh))
+            elif path == "/api/reports/closed_trades":
+                query = parse_qs(urlparse(self.path).query)
+                account_ids = [
+                    item.strip()
+                    for item in ",".join(query.get("accounts", [])).split(",")
+                    if item.strip()
+                ]
+                currency = query.get("currency", [""])[0].strip().upper() or None
+                try:
+                    if currency is not None and not (
+                        len(currency) == 3 and currency.isalpha()
+                    ):
+                        raise ValueError("currency must be a three-letter code")
+                    count = int(query.get("count", ["100"])[0])
+                    report = application.supervisor.closed_trade_report(
+                        account_ids, count=count, reporting_currency=currency
+                    )
+                except ValueError as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, report)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def do_PATCH(self) -> None:  # noqa: N802
+            if not self._host_allowed():
+                return
             path = urlparse(self.path).path
             prefix = "/api/strategies/"
             if path == "/api/execution":
@@ -1076,6 +1628,8 @@ def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler
             self._json(HTTPStatus.OK, {"control": state})
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._host_allowed():
+                return
             path = urlparse(self.path).path
             prefix = "/api/run/"
             if not path.startswith(prefix):
@@ -1130,8 +1684,13 @@ def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:
+                # The browser closed the request first (page reload, tab closed,
+                # or a newer poll). Nothing is left to deliver.
+                self.close_connection = True
 
         def log_message(self, format: str, *args: Any) -> None:
             LOGGER.debug("console.http " + format, *args)
@@ -1160,6 +1719,11 @@ def _runtime_path(environment_name: str, filename: str) -> Path:
     return root / filename
 
 
+# Windows locks a byte range rather than the whole file. Lock a byte far past
+# the PID text so rewriting the PID never touches the locked range.
+_WINDOWS_LOCK_OFFSET = 1 << 20
+
+
 class _InstanceLock:
     def __init__(self, path: Path) -> None:
         self.path = path.expanduser().resolve()
@@ -1169,8 +1733,12 @@ class _InstanceLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.handle = self.path.open("a+", encoding="utf-8")
         try:
-            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
+            if os.name == "nt":
+                self.handle.seek(_WINDOWS_LOCK_OFFSET)
+                msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
             self.handle.close()
             self.handle = None
             raise ValueError(
@@ -1180,11 +1748,16 @@ class _InstanceLock:
         self.handle.truncate()
         self.handle.write(str(os.getpid()))
         self.handle.flush()
-        os.fchmod(self.handle.fileno(), 0o600)
+        if os.name != "nt":
+            os.fchmod(self.handle.fileno(), 0o600)
 
     def close(self) -> None:
         if self.handle is not None:
-            fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+            if os.name == "nt":
+                self.handle.seek(_WINDOWS_LOCK_OFFSET)
+                msvcrt.locking(self.handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
             self.handle.close()
             self.handle = None
 
@@ -1249,8 +1822,7 @@ def build_application() -> ConsoleApplication:
     rule_portfolio = (
         load_rule_based_portfolio(pair_config_path) if pair_config_path else None
     )
-    return ConsoleApplication(
-        PracticeStrategySupervisor(
+    supervisor = PracticeStrategySupervisor(
             broker,
             shadow_broker,
             store,
@@ -1275,8 +1847,17 @@ def build_application() -> ConsoleApplication:
             instance_id=instance_id,
             live_trading_allowed=live_trading_allowed,
             maximum_order_units=maximum_order_units,
-        )
+            drift_reference_path=os.getenv(
+                "QB_DRIFT_REFERENCE_PATH", "config/strategy_drift_reference.json"
+            ).strip()
+            or None,
+            drift_samples_path=_runtime_path(
+                "QB_DRIFT_SAMPLES_PATH", "strategy_drift_samples.json"
+            ),
+            drift_poll_seconds=float(os.getenv("QB_DRIFT_POLL_SECONDS", "900")),
     )
+    supervisor.notifier = notifier_from_environment(instance_id, environment)
+    return ConsoleApplication(supervisor)
 
 
 def _validate_loopback(host: str) -> None:
@@ -1290,11 +1871,11 @@ def _validate_loopback(host: str) -> None:
     raise ValueError("the strategy console may bind only to localhost/loopback")
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.getenv("QB_CONSOLE_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("QB_CONSOLE_PORT", "8765")))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     environment = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
     instance_id = os.getenv(
         "QB_INSTANCE_ID", "demo" if environment == "practice" else "live"
@@ -1309,28 +1890,42 @@ def main() -> int:
         instance_lock.acquire()
         application = build_application()
         server = ThreadingHTTPServer((args.host, args.port), make_handler(application))
-    except (OSError, TypeError, ValueError) as exc:
-        log_event(LOGGER, logging.ERROR, "console.configuration.failed", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - always release the lock so a supervised restart can take it
+        log_event(
+            LOGGER,
+            logging.ERROR,
+            "console.configuration.failed",
+            error=str(exc),
+            error_type=type(exc).__name__,
+        )
         instance_lock.close()
         return 2
-    application.supervisor.start()
-    log_event(
-        LOGGER,
-        logging.INFO,
-        "console.started",
-        url=f"http://{args.host}:{args.port}",
-        instance_id=application.supervisor.instance_id,
-        environment=application.supervisor.environment,
-        entry_submission_enabled=application.supervisor.store.load()[
-            "practice_execution_enabled"
-        ],
-        protective_order_management_enabled=True,
-    )
-    print(
-        f"QuantBrain {application.supervisor.environment} console "
-        f"({application.supervisor.instance_id}): http://{args.host}:{args.port}"
-    )
     try:
+        application.supervisor.start()
+        log_event(
+            LOGGER,
+            logging.INFO,
+            "console.started",
+            url=f"http://{args.host}:{args.port}",
+            instance_id=application.supervisor.instance_id,
+            environment=application.supervisor.environment,
+            entry_submission_enabled=application.supervisor.store.load()[
+                "practice_execution_enabled"
+            ],
+            protective_order_management_enabled=True,
+        )
+        print(
+            f"QuantBrain {application.supervisor.environment} console "
+            f"({application.supervisor.instance_id}): http://{args.host}:{args.port}"
+        )
+        entries_on = bool(application.supervisor.store.load()["practice_execution_enabled"])
+        application.supervisor.notifier.notify(
+            "warning" if application.supervisor.environment == "live" else "info",
+            "warning" if application.supervisor.environment == "live" else "info",
+            "Console started",
+            "Exits and stop management are active. New entries are "
+            + ("ENABLED." if entries_on else "disabled until you enable them in the console."),
+        )
         server.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -1338,6 +1933,11 @@ def main() -> int:
         server.server_close()
         application.supervisor.stop()
         instance_lock.close()
+        application.supervisor.notifier.notify(
+            "info", "info", "Console stopped",
+            "Dynamic exit management is paused; OANDA-side stops remain in place.",
+        )
+        application.supervisor.notifier.flush(timeout=5.0)
     return 0
 
 

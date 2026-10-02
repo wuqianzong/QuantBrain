@@ -23,6 +23,7 @@ from typing import Any, Mapping, Protocol, Sequence
 
 from quantbrain.brokers.oanda import OandaBroker, OandaConfig
 from quantbrain.domain import Candle, OrderIntent, OrderSide, OrderType, Quote
+from quantbrain.fileio import replace_file
 from quantbrain.market.snapshots import QuantBrainSnapshotBuilder
 from quantbrain.observability import configure_logging, log_event, logging_settings_from_environment
 from quantbrain.strategies.rule_based_trend import (
@@ -148,7 +149,7 @@ class RuleBasedStateStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        temporary.replace(self.path)
+        replace_file(temporary, self.path)
 
 
 class OandaRuleBasedTrendTrader:
@@ -610,6 +611,7 @@ class OandaRuleBasedTrendTrader:
             "instrument": self.settings.instrument,
             "side": decision.side.value,
             "order_type": decision.order_type.value,
+            "units": intent.units,
             "client_order_id": client_id,
             "signal_price": decision.entry_price,
             "requested_price": intent.price,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from http import HTTPStatus
 import tempfile
 import unittest
 from dataclasses import fields, replace
@@ -20,6 +21,7 @@ from quantbrain.services.control_console import (
     _InstanceLock,
     _validate_loopback,
     build_application,
+    make_handler,
 )
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings
 from quantbrain.services.oanda_rule_based_trend import RuleBasedOandaSettings
@@ -320,6 +322,87 @@ class ControlConsoleTests(unittest.TestCase):
                     second.acquire()
             finally:
                 first.close()
+
+    def test_instance_lock_can_be_reacquired_after_close(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "console.lock"
+            first = _InstanceLock(path)
+            first.acquire()
+            first.close()
+            second = _InstanceLock(path)
+            second.acquire()
+            try:
+                self.assertEqual(path.read_text(encoding="utf-8"), str(os.getpid()))
+            finally:
+                second.close()
+
+    def test_failed_startup_releases_instance_lock_for_supervised_restart(self) -> None:
+        import quantbrain.services.control_console as console_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {"QB_RUNTIME_DIR": directory, "QB_LOG_DIR": directory, "OANDA_ENVIRONMENT": "practice"}
+            with patch.dict(os.environ, environment), patch.object(
+                console_module, "build_application", side_effect=KeyError("damaged state")
+            ):
+                self.assertEqual(console_module.main(["--host", "127.0.0.1", "--port", "0"]), 2)
+            lock = _InstanceLock(Path(directory) / "control_console.lock")
+            lock.acquire()
+            lock.close()
+
+    def test_requests_with_non_loopback_host_are_refused(self) -> None:
+        import http.client
+        import threading
+        from http.server import ThreadingHTTPServer
+        from types import SimpleNamespace
+
+        stub = SimpleNamespace(
+            html=lambda: b"<html>console</html>",
+            token="test-token",
+            supervisor=SimpleNamespace(public_status=lambda: {"ok": True}),
+        )
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(stub))  # type: ignore[arg-type]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        port = server.server_address[1]
+
+        def request(method: str, path: str, host: str) -> int:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.putrequest(method, path, skip_host=True)
+            connection.putheader("Host", host)
+            if method != "GET":
+                connection.putheader("Content-Type", "application/json")
+                connection.putheader("Content-Length", "2")
+                connection.putheader("X-QuantBrain-Control-Token", "test-token")
+            connection.endheaders(b"{}" if method != "GET" else None)
+            status = connection.getresponse().status
+            connection.close()
+            return status
+
+        try:
+            for host in (f"127.0.0.1:{port}", f"localhost:{port}", "localhost:9766", f"[::1]:{port}"):
+                self.assertEqual(request("GET", "/api/status", host), HTTPStatus.OK, host)
+            for host in ("evil.example:8766", "attacker.test", "", "127.0.0.1.evil.example"):
+                self.assertEqual(request("GET", "/", host), HTTPStatus.FORBIDDEN, host)
+                self.assertEqual(request("PATCH", "/api/execution", host), HTTPStatus.FORBIDDEN, host)
+                self.assertEqual(request("POST", "/api/run/rule_based", host), HTTPStatus.FORBIDDEN, host)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_response_to_disconnected_browser_is_dropped_quietly(self) -> None:
+        class ClosedSocket:
+            def write(self, data: bytes) -> None:
+                raise BrokenPipeError(32, "Broken pipe")
+
+        handler_class = make_handler(object())  # type: ignore[arg-type]
+        handler = handler_class.__new__(handler_class)
+        handler.wfile = ClosedSocket()
+        handler.request_version = "HTTP/1.1"
+        handler.requestline = "GET /api/status HTTP/1.1"
+        handler.command = "GET"
+        handler.close_connection = False
+        handler._json(HTTPStatus.OK, {"ok": True})
+        self.assertTrue(handler.close_connection)
 
     def test_live_application_uses_isolated_runtime_and_starts_entry_disarmed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
