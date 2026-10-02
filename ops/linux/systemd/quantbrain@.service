@@ -1,0 +1,30 @@
+# QuantBrain console instance. %i is the instance name: demo or live.
+# Credentials and settings: /etc/quantbrain/%i.env (see ops/linux/env/).
+# The console always binds to 127.0.0.1; reach it through an SSH tunnel only.
+[Unit]
+Description=QuantBrain console (%i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=quantbrain
+Group=quantbrain
+WorkingDirectory=/opt/quantbrain/app
+EnvironmentFile=/etc/quantbrain/%i.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/quantbrain/venv/bin/python -m quantbrain.services.control_console --host 127.0.0.1 --port ${QB_CONSOLE_PORT}
+Restart=always
+RestartSec=15
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/quantbrain/%i
+
+[Install]
+WantedBy=multi-user.target

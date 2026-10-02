@@ -1,0 +1,15 @@
+[Unit]
+Description=QuantBrain health check and alerts
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=quantbrain
+Group=quantbrain
+EnvironmentFile=-/etc/quantbrain/health.env
+ExecStart=/opt/quantbrain/venv/bin/python /opt/quantbrain/app/ops/linux/quantbrain_health.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/quantbrain/health

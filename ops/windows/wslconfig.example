@@ -1,0 +1,7 @@
+# Copy to %UserProfile%\.wslconfig on Windows, then run `wsl --shutdown`.
+[wsl2]
+# Keep the WSL virtual machine running even when no terminal is open.
+vmIdleTimeout=-1
+# Make ports bound to 127.0.0.1 inside WSL reachable as localhost on Windows,
+# which the SSH tunnel relies on (this is the default in NAT mode).
+localhostForwarding=true
