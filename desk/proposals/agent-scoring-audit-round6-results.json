@@ -1,0 +1,231 @@
+{
+  "source_hashes": {
+    "agent/config/charter.md": "f5d166267aa7e124d2644d5c131f952ea2ec9b55f38af7518ee510b8baa7412c",
+    "agent/scoring/contract.py": "98625e365a8b2cadf44e324f65f993747fe0c2f5f520702bcfcd674c00a200e6",
+    "agent/scoring/ladder.py": "8e4d8407486ed5fb6a541740c28152751780e7e59328225e26bb8eeb1a213e4d",
+    "agent/scoring/README.md": "8534e43872df0424e102f6a5d137fcd1f26c92caf6bd0b21c5f2aa6971ca02ca",
+    "tests/test_agent_scoring_contract.py": "10893ae61599cb2bb5041ba9b2c1abb7b3712fb51a8c2a163bbd131c346bee11"
+  },
+  "fixed_rule": {
+    "mixed_population": [
+      [
+        0.5,
+        0.5
+      ]
+    ],
+    "brier": {
+      "brier": 0.0,
+      "reliability": 0.0,
+      "resolution": 0.0,
+      "n": 1
+    },
+    "auc": "INSUFFICIENT",
+    "with_one_member_pending": [
+      [
+        0.9,
+        1.0
+      ]
+    ]
+  },
+  "duplicate_units": {
+    "before_n": 2,
+    "after_n": 10,
+    "before_auc_min_5_each": "INSUFFICIENT",
+    "after_auc_min_5_each": 1.0
+  },
+  "identity_validation": {
+    "conflicting_call_original_last": [
+      [
+        0.9,
+        1
+      ]
+    ],
+    "conflicting_call_changed_last": [
+      [
+        0.9,
+        0
+      ]
+    ],
+    "foreign_family_accepted": [
+      [
+        0.9,
+        1
+      ]
+    ]
+  },
+  "calibration_rounding": {
+    "reported": {
+      "brier": 2.401e-05,
+      "reliability": 0.0,
+      "resolution": 0.0,
+      "n": 10
+    },
+    "actual_constant_bin_reliability": 2.401e-05,
+    "reported_calibration": 0.0
+  },
+  "invalid_inputs": {
+    "auc_empty_zero_minima": {
+      "error": "ZeroDivisionError",
+      "message": "float division by zero"
+    },
+    "empty_calibration_zero_minimum": null,
+    "negative_calibration_action": "promote",
+    "nan_floor_and_bad_auc_action": "no_move",
+    "string_false_admission_population": [
+      [
+        0.9,
+        1
+      ]
+    ]
+  },
+  "ladder_18_cases": {
+    "matched": 18,
+    "total": 18,
+    "cases": [
+      {
+        "auc_state": "insufficient",
+        "calibration_state": "insufficient",
+        "process_trigger": false,
+        "expected": "no_move",
+        "actual": "no_move",
+        "matched": true
+      },
+      {
+        "auc_state": "insufficient",
+        "calibration_state": "insufficient",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "insufficient",
+        "calibration_state": "pass",
+        "process_trigger": false,
+        "expected": "no_move",
+        "actual": "no_move",
+        "matched": true
+      },
+      {
+        "auc_state": "insufficient",
+        "calibration_state": "pass",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "insufficient",
+        "calibration_state": "fail",
+        "process_trigger": false,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "insufficient",
+        "calibration_state": "fail",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "pass",
+        "calibration_state": "insufficient",
+        "process_trigger": false,
+        "expected": "no_move",
+        "actual": "no_move",
+        "matched": true
+      },
+      {
+        "auc_state": "pass",
+        "calibration_state": "insufficient",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "pass",
+        "calibration_state": "pass",
+        "process_trigger": false,
+        "expected": "promote",
+        "actual": "promote",
+        "matched": true
+      },
+      {
+        "auc_state": "pass",
+        "calibration_state": "pass",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "pass",
+        "calibration_state": "fail",
+        "process_trigger": false,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "pass",
+        "calibration_state": "fail",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "fail",
+        "calibration_state": "insufficient",
+        "process_trigger": false,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "fail",
+        "calibration_state": "insufficient",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "fail",
+        "calibration_state": "pass",
+        "process_trigger": false,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "fail",
+        "calibration_state": "pass",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "fail",
+        "calibration_state": "fail",
+        "process_trigger": false,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      },
+      {
+        "auc_state": "fail",
+        "calibration_state": "fail",
+        "process_trigger": true,
+        "expected": "demote",
+        "actual": "demote",
+        "matched": true
+      }
+    ]
+  }
+}
