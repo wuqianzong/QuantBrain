@@ -70,6 +70,8 @@ class Position:
     initial_risk_usd: float
     track: SellProfitTrack = SellProfitTrack()
     last_protection_reason: str = "initial"
+    remaining: float = 1.0
+    banked_usd: float = 0.0
 
 
 @dataclass

@@ -39,9 +39,50 @@ parameters. Searching those values against a near-zero or negative baseline
 would create a high risk of false discovery, especially given USD/CHF's known
 policy-intervention regimes.
 
+## Addendum 2026-09-29: P1 EMA200 entry gate (rejected at validation)
+
+A pooled diagnostic across the five rejected pairs' P1 discovery ledgers
+(USD/CAD, AUD/JPY, USD/CHF, GBP/USD, AUD/USD) found that longs entered with
+price below the H4 EMA200 outperformed longs entered above it (pooled PF 1.350
+vs 0.816), and the gap survived stratification by entry DI spread and ADX
+quartile -- i.e. it was not redundant with the entry's existing `+DI > -DI`
+and `-DI > 10` gates, which confirm direction but do not measure extension.
+USD/CHF showed the starkest single-pair gap (PF 2.355 vs 0.571), and its
+validation and holdout windows were still unopened, so it was tested.
+
+Pre-registered candidate: scaled P1 baseline plus a research-only
+`p1_require_below_ema200` gate (reject when ask >= H4 EMA200, before the
+per-H4 entry slot is consumed, mirroring production's
+`profile2_require_below_ema200`); exit threshold scale 1.0; nothing else
+changed. Validation had to reach PF > 1 and positive net R before the
+holdout could be opened.
+
+| Window | Trades | PF | Net R | t-stat | Max DD |
+|---|---:|---:|---:|---:|---:|
+| Discovery 2015-2020 | 40 | 2.402 | +22.01 | 2.08 | 6.04R |
+| **Validation 2021-2023** | **16** | **0.484** | **-6.19** | **-1.19** | -- |
+
+Validation failed with no positive year (2021 -2.83R, 2022 -0.05R, 2023
+-3.31R); removing its single best trade leaves -9.63R. The 2024-2026 holdout
+remains unopened.
+
+The effect itself is not a stable structural property. On already-opened
+data it reverses sign between periods for the pairs where both periods are
+available: EUR/USD P1 favoured above-EMA200 entries in 2015-2020 (PF 1.573
+vs 1.145) and below-EMA200 entries in 2021-2026 (2.227 vs 1.286); AUD/JPY P1
+did the same (1.381 vs 1.015, then 3.909 vs 1.077). Which side of the
+long-term trend pays is regime-dependent, so a static EMA200 gate fitted to
+one period should not be expected to transfer. Do not revive it as a generic
+"anti-extension" fix without a regime-conditional hypothesis tested on
+unopened data.
+
 ## Reproduction
 
 ```bash
+python -m research.oanda_rule_based.usdchf_parameter_search \
+  --name p1_below200_discovery --profiles 1 --p1-require-below-ema200 --end 2021-01-01
+python -m research.oanda_rule_based.usdchf_parameter_search \
+  --name p1_below200_through2023 --profiles 1 --p1-require-below-ema200 --end 2024-01-01
 python -m research.oanda_rule_based.download_oos usdchf
 python -m research.oanda_rule_based.usdchf_parameter_search \
   --name discovery_scaled_p1 --profiles 1 --end 2021-01-01

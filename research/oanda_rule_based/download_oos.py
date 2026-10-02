@@ -15,8 +15,8 @@ from research.oanda_profile5.pipeline import credentials, rfc3339, utc, write_ca
 OUT = ROOT / "artifacts" / "oanda_rule_based_oos"
 JOBS = {
     "eurusd_2015_2019": ("EUR_USD", "2015-01-01T00:00:00Z", "2019-01-01T00:00:00Z", False),
-    "gbpusd": ("GBP_USD", "2019-01-01T00:00:00Z", "2025-11-01T00:00:00Z", True),
-    "audusd": ("AUD_USD", "2019-01-01T00:00:00Z", "2025-11-01T00:00:00Z", True),
+    "gbpusd": ("GBP_USD", "2015-01-01T00:00:00Z", "2026-09-05T00:00:00Z", True),
+    "audusd": ("AUD_USD", "2015-01-01T00:00:00Z", "2026-09-05T00:00:00Z", True),
     "usdjpy": ("USD_JPY", "2015-01-01T00:00:00Z", "2026-09-05T00:00:00Z", True),
     "usdcad": ("USD_CAD", "2015-01-01T00:00:00Z", "2026-09-05T00:00:00Z", True),
     "audjpy": ("AUD_JPY", "2015-01-01T00:00:00Z", "2026-09-05T00:00:00Z", True),

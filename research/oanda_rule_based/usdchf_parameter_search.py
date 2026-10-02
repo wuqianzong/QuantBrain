@@ -75,6 +75,7 @@ def simulate_candidate(
     units: float = 1000.0,
     slippage_pips_per_side: float = 0.1,
     end_override: str | None = None,
+    p1_require_below_ema200: bool = False,
 ) -> pd.DataFrame:
     cfg = DATASETS[dataset]
     instrument = cfg["instrument"]
@@ -251,6 +252,13 @@ def simulate_candidate(
         )
         for evaluator in evaluators:
             decision = evaluator(context, quote)
+            # Research-only mirror of production's profile2_require_below_ema200:
+            # rejected before the per-H4 entry slot is consumed, like a coarse-filter miss.
+            if (
+                decision is not None and decision.profile == 1 and p1_require_below_ema200
+                and quote.ask >= float(snapshots["H4"]["ema_200"][-1])
+            ):
+                decision = None
             if decision is None or last_activity_h4.get(decision.profile) == current_h4:
                 continue
             last_activity_h4[decision.profile] = current_h4
@@ -318,6 +326,7 @@ def run_one(args: argparse.Namespace) -> None:
         profile2_exit_threshold_scale=args.profile2_exit_threshold_scale,
         slippage_pips_per_side=args.slippage_pips_per_side,
         end_override=args.end,
+        p1_require_below_ema200=args.p1_require_below_ema200,
     )
     output = OUT / f"{args.name}.csv.gz"
     trades.to_csv(output, index=False, compression="gzip")
@@ -331,6 +340,7 @@ def run_one(args: argparse.Namespace) -> None:
         "profile1_exit_threshold_scale": args.profile1_exit_threshold_scale,
         "profile2_exit_threshold_scale": args.profile2_exit_threshold_scale,
         "slippage_pips_per_side": args.slippage_pips_per_side,
+        "p1_require_below_ema200": args.p1_require_below_ema200,
         "end": args.end,
         **metrics(trades),
     }, sort_keys=True), flush=True)
@@ -353,6 +363,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile1-exit-threshold-scale", type=float)
     parser.add_argument("--profile2-exit-threshold-scale", type=float)
     parser.add_argument("--slippage-pips-per-side", type=float, default=0.1)
+    parser.add_argument("--p1-require-below-ema200", action="store_true")
     parser.add_argument("--end", default="2021-01-01")
     parsed = parser.parse_args()
     run_one(parsed) if parsed.name else main()

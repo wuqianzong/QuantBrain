@@ -13,6 +13,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -23,7 +24,8 @@ sys.path.insert(0, str(ROOT))
 from quantbrain.domain import OrderSide, Quote  # noqa: E402
 from quantbrain.market.indicators import atr  # noqa: E402
 from quantbrain.strategies.rule_based_trend import (  # noqa: E402
-    RuleBasedTrendConfig, RuleBasedTrendContext, RuleBasedTrendEntries, current_macd_cross, infer_recent_trend,
+    EntryOrderType, RuleBasedTrendConfig, RuleBasedTrendContext, RuleBasedTrendEntries, _identify_entry, _value,
+    current_macd_cross, infer_recent_trend,
 )
 from quantbrain.strategies.rule_based_trend_exits import (  # noqa: E402
     DowntrendExitFamily, ExitFamilyContext, ManagedPosition, RuleBasedExitConfig, UptrendExitFamily,
@@ -35,6 +37,11 @@ from research.oanda_profile5.timeframe_sweep import _frame, aggregate  # noqa: E
 from research.oanda_rule_based.review_threshold_variant import DATASETS, metrics  # noqa: E402
 
 OUT = Path("artifacts/oanda_rule_based_usdjpy")
+# Exit-engine states in which the conditional partial take-profit may NOT fire.
+PARTIAL_EXCLUDED_STATES = frozenset({
+    "Mmt1", "Mmt2", "Init",
+    "Momentum ATR S1", "Momentum ATR S2", "Initialize ATR S1",
+})
 REFERENCE = "eurusd_2020_2025"
 DATASETS = dict(DATASETS)
 DATASETS["usdjpy_2015_2026"] = {
@@ -75,7 +82,22 @@ def simulate_candidate(
     units: float = 1000.0,
     slippage_pips_per_side: float = 0.1,
     end_override: str | None = None,
+    partial_rule: dict[str, Any] | None = None,
+    spike_rule: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
+    """``partial_rule`` (research only, default off): once per trade, when the exit
+    engine is outside its momentum/initialisation states and open profit is at least
+    ``min_atr`` x entry H4 ATR, close ``portion`` at market. The exit engine keeps
+    evaluating full-size-equivalent profit, so the remainder follows the same exits.
+
+    ``spike_rule`` (research only, default off): an extra entry family. A closed H4
+    bar whose body is at least ``k`` x the previous bar's H4 ATR arms a signal in its
+    direction for ``window`` H4 bars. While armed and flat, and only when the
+    production entries did not fire, the M5/M15 entry timing in the spike direction
+    opens a market trade with the production stop, target and exit family (BUY ->
+    Profile 1 exits, SELL -> Profile 2 exits). ``relax`` = "coarse" skips the H4
+    coarse gates but keeps the profile RSI bands; "coarse_rsi" skips both. At most
+    one trade per spike."""
     cfg = DATASETS[dataset]
     instrument = cfg["instrument"]
     bid, ask = _frame(cfg["m5"] / "m5_bid.csv.gz"), _frame(cfg["m5"] / "m5_ask.csv.gz")
@@ -120,6 +142,14 @@ def simulate_candidate(
     series = {"M5": HistoricalSnapshots(bid, "M5"), "M15": HistoricalSnapshots(m15, "M15"),
               "M30": HistoricalSnapshots(m30, "M30"), "H4": HistoricalSnapshots(h4, "H4")}
     _prepare_scope(series["M30"])
+    spike_dir = np.zeros(len(h4), dtype=int)
+    used_spike = -1
+    if spike_rule is not None:
+        h4_atr = np.array([np.nan if value is None else float(value) for value in series["H4"].values["atr"]])
+        body = series["H4"].close - series["H4"].open
+        lagged = np.concatenate([[np.nan], h4_atr[:-1]])
+        with np.errstate(invalid="ignore"):
+            spike_dir = np.where(np.abs(body) >= float(spike_rule["k"]) * lagged, np.sign(body), 0).astype(int)
     first = max(260, int(common.searchsorted(start_ts, side="left")))
     best_price = 0.0
     max_profit_r = 0.0
@@ -153,13 +183,13 @@ def simulate_candidate(
     def close_position(timestamp, price, reason):
         nonlocal position
         assert position is not None
-        net = pnl_usd(position, price)
+        net = position.banked_usd + position.remaining * pnl_usd(position, price)
         results.append({"trade_seq": trade_seq, "profile": position.profile, "side": position.side.value,
                         "entry_time": position.entry_time, "exit_time": timestamp, "entry_price": position.entry_price,
                         "exit_price": price, "net_usd": net, "net_r": net / position.initial_risk_usd,
                         "initial_risk_usd": position.initial_risk_usd, "max_profit_r": max_profit_r,
                         "holding_hours": (timestamp - position.entry_time).total_seconds() / 3600.0, "exit_reason": reason,
-                        **entry_meta})
+                        "partial_taken": position.remaining < 1.0, "family": "production", **entry_meta})
         last_activity_h4[position.profile] = current_h4
         position = None
 
@@ -241,6 +271,17 @@ def simulate_candidate(
                     position.stop_loss = decision.stop_loss
                     position.take_profit = decision.take_profit
                     position.last_protection_reason = decision.reason
+                    if (
+                        partial_rule is not None
+                        and position.remaining == 1.0
+                        and decision.reason not in PARTIAL_EXCLUDED_STATES
+                    ):
+                        move = executable_close - position.entry_price if is_buy else position.entry_price - executable_close
+                        if move >= float(partial_rule["min_atr"]) * float(entry_meta["entry_h4_atr"]):
+                            portion = float(partial_rule["portion"])
+                            fill = executable_close - slip if is_buy else executable_close + slip
+                            position.banked_usd += portion * pnl_usd(position, fill)
+                            position.remaining -= portion
 
         if position is not None or pending is not None:
             continue
@@ -262,6 +303,43 @@ def simulate_candidate(
                 risk = risk_usd(fill, decision.stop_loss)
                 open_position(Position(decision.profile, decision.side, timestamp, current_h4, fill, decision.stop_loss, decision.take_profit, risk), decision_meta(decision, snapshots["H4"]))
             break
+
+        if spike_rule is None or position is not None or pending is not None:
+            continue
+        armed = [j for j in range(h4_index, h4_index - int(spike_rule["window"]), -1) if j > used_spike and spike_dir[j] != 0]
+        if not armed:
+            continue
+        spike_index = armed[0]
+        side = OrderSide.BUY if spike_dir[spike_index] > 0 else OrderSide.SELL
+        profile = 1 if side is OrderSide.BUY else 2
+        if last_activity_h4.get(profile) == current_h4 or _identify_entry(context) is not side:
+            continue
+        cfg_entry = entries.config
+        if spike_rule["relax"] == "coarse":
+            if profile == 1:
+                band_ok = cfg_entry.profile1_rsi_min <= _value(context.trend, "rsi", -1) <= cfg_entry.profile1_rsi_max
+            else:
+                band_ok = (
+                    cfg_entry.profile2_compared_rsi_min <= _value(context.compared, "rsi", -1)
+                    and cfg_entry.profile2_scope_rsi_min <= _value(context.scope, "rsi", -1)
+                    and cfg_entry.profile2_trend_rsi_min <= _value(context.trend, "rsi", -1) <= cfg_entry.profile2_trend_rsi_max
+                )
+            if not band_ok:
+                continue
+        atr_value = _value(context.trend, "atr", -1)
+        if side is OrderSide.BUY:
+            fill = float(ask_bar.close) + slip
+            stop = fill - max(atr_value * cfg_entry.stop_atr_multiple, cfg_entry.profile1_minimum_stop_distance)
+            target = fill + cfg_entry.profile1_target_price_distance
+        else:
+            fill = float(bid_bar.close) - slip
+            stop = fill + atr_value * cfg_entry.stop_atr_multiple
+            target = fill - cfg_entry.profile2_target_price_distance
+        used_spike = spike_index
+        last_activity_h4[profile] = current_h4
+        meta = decision_meta(SimpleNamespace(order_type=EntryOrderType.MARKET, entry_price=fill), snapshots["H4"])
+        meta.update(family="spike", spike_time=h4.index[spike_index], spike_bars_ago=h4_index - spike_index)
+        open_position(Position(profile, side, timestamp, current_h4, fill, stop, target, risk_usd(fill, stop)), meta)
 
     if position is not None:
         final_index = min(len(common) - 1, int(common.searchsorted(end_ts, side="left") - 1))

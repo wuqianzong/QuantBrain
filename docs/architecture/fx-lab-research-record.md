@@ -158,6 +158,103 @@ trades; H1 is -0.114 R over 304; M15 is -0.038 R over 301; D1 is -0.182 R over 1
 No pair is stable across all three periods. See
 [W/M double-pattern edge study](wm-double-pattern-edge-study.md).
 
+**2026-10-01 human-eye definition.** A shape rule fitted to 240 hand-labelled charts
+(lows at least 7 bars apart, within 0.25 ATR, break within 7 bars) was tested once on
+untouched 2005-2014 data. H4 improved from -0.070 R (control) to +0.007 R (t 0.2), H1 did
+not improve (-0.073 R), real-level anchoring added nothing, and the failed-test breakout
+lost in every cell. No pass.
+
+## 4d. Spike 50% retracement (added 2026-09-30, `research/fx_lab/spike_retracement_study.py`)
+
+Full write-up, including the H4 spike entry-family test on P1/P2:
+[spike-move studies](spike-move-studies.md). The post-hoc USD/JPY continuation lead is
+tracked as H-001 in the [research hints register](research-hints.md).
+
+Question: after a sudden large move, does price usually give back 50%? EUR/USD and USD/JPY
+M5 mid prices 2015-2026. Spike = a bar body of at least k x lagged ATR(14), k in {2, 3, 4},
+on M5, M15 and H1, rollover hours excluded. The race compares a 50% retracement of the body
+with a further 50% extension, whichever is touched first on the M5 path within 1, 4 or 24
+hours. Under a random walk each side wins half the time. Control: ordinary bars with a body
+of 1-1.5 ATR. The fade trade enters at the spike close, takes profit at the retracement and
+stops at the extension. Discovery covers events before 2019; validation covers 2019 onward.
+
+| Retracement wins the race (4h) | M5 k2 / k3 / k4 | M15 k2 / k3 / k4 | H1 k2 / k3 / k4 | Control M15 / H1 |
+|---|---|---|---|---|
+| EUR/USD | 0.53 / 0.53 / 0.50 | 0.51 / 0.49 / 0.46 | 0.48 / 0.50 / 0.46 | 0.52 / 0.51 |
+| USD/JPY | 0.50 / 0.49 / 0.48 | 0.47 / 0.46 / 0.46 | 0.45 / 0.37 / 0.33 | 0.52 / 0.49 |
+
+- The retracement is not more likely than the extension, and it gets less likely as the
+  spike grows and the timeframe lengthens. Ordinary bars reverse slightly more often (0.51-0.53)
+  than spikes do. USD/JPY H1 spikes of at least 3 ATR extend first about two times in three.
+- Gross fade R before spread lies between -0.2 and +0.05. After spread it is negative in every
+  cell (-0.06 to -0.41 R). No setting passed discovery, so validation was not used to select anything.
+- Splits by US release time and by session do not change the picture. Release-time spikes are
+  no more likely to retrace than other spikes.
+- Why the pattern looks real: 77-78% of M15 3-ATR spikes do touch their 50% retracement
+  within 24 hours, but 80% also touch a further 50% extension. The H1 figures are 58% and
+  62-68%. The retracement is ordinary volatility, and it is matched on the other side.
+- This agrees with round 6 and with the published intraday-overreaction literature. Reversal
+  happens mainly within seconds to minutes of a scheduled release, which is below M5 resolution
+  and too fast for retail spreads.
+- The USD/JPY H1 continuation (retracement share 0.31-0.40 in both periods) was found after the
+  results were seen. It is a lead for a separate pre-registered continuation test, not a result
+  (H-001 in the [research hints register](research-hints.md)).
+
+**Pullback entry with the spike** (`research/fx_lab/spike_pullback_entry_study.py`). This uses
+the same spikes. A limit order in the spike direction sits at the 50% level for 12 bars. A fill
+needs the mid price to trade through that level by half the spread. The stop is at the spike
+open. There are two exits: the target at the spike close (1:1), or a further 50% extension
+(2:1). The time stop is 24h. Each setting was run on all spikes and on H4 EMA200-aligned spikes
+only.
+
+- Fill rates range from 33% to 65%. Larger spikes and longer timeframes fill less often.
+- Once filled, the 1:1 target is hit first on only 36-52% of trades, and the 2:1 target on
+  11-37%. These are at or below the random-walk rates of 50% and 33%. The order fills when the
+  spike is failing.
+- Gross mean R is between -0.03 and -0.29 in almost every cell. Net of spread it is negative
+  in 35 of 36 discovery cells, with no candidate. The H4-trend filter does not help.
+- The rules are conservative: a bar touching both the stop and the target counts as a stop,
+  and the fill bar can only stop out. This matters most on M5. On H1, where it matters least,
+  gross R is still negative in discovery on both pairs.
+
+## 4e. Published flow effects (added 2026-10-01)
+
+Four literature effects were tested with rules fixed before each run, at bid/ask
+costs, on 2015-2026 with 2005-2014 as replication:
+
+- Month-end hedge rebalancing (Melvin & Prins): negative even before costs.
+- FOMC-day short USD (Mueller et al.): +10 bps per event, t 1.6 / 1.3, all-years
+  t 2.0. Tracked forward as H-002.
+- Gotobi USD/JPY into the Tokyo fix (Ito & Yamada): gross t 3-5 in both periods,
+  zero after the spread. Parked as H-003.
+- Dollar carry (Lustig et al.): net Sharpe -0.13.
+
+See [retail flow-effects study](retail-flow-effects-study.md).
+
+## 4f. Session relay: Asia explores, Europe confirms, the US reverses (added 2026-10-01)
+
+User hypothesis: Asia sets a mild direction, Europe follows, and the US first reverses
+the Asia+Europe move, then resumes it. Pre-registered in `research/fx_lab/session_relay_study.py`
+with sessions by local time: Asia 08:00 Tokyo to 08:00 London, Europe to 08:00 New York,
+US early 08:00-11:00 NY and US late 11:00-16:45 NY. The data is 7 majors, M15 bid/ask,
+2005-2014 and 2015-2026. Output is in `artifacts/fx_lab/session_relay_20261001/`.
+
+| | 2005-2014 | 2015-2026 |
+|---|---|---|
+| Mean absolute move per hour: Asia / Europe / US early / US late | 2.8 / 4.9 / 8.5 / 3.8 bps | 2.2 / 3.8 / 7.2 / 3.0 bps |
+| Europe has the same sign as Asia | 48.6% (corr -0.03) | 49.9% (corr -0.02) |
+| US early opposite to Asia+Europe | 48.8% (corr -0.00) | 49.3% (corr -0.02) |
+| US late same as Asia+Europe | 48.8% (corr +0.01) | 50.2% (corr +0.03) |
+| Fade at the US open, on days when Asia and Europe agree | -2.8 bps net (t -4.9), 0/7 pairs | -2.1 bps (t -4.9), 0/7 |
+| Rejoin at 11:00 NY, same days | -3.7 bps (t -6.9), 0/7 | -1.8 bps (t -4.8), 0/7 |
+
+- The volatility ordering is real: Asia is calmest and the US open is about three times as
+  active.
+- The directional relay is a coin flip at every step. Both trades are about zero before
+  costs (-0.5 to +0.3 bps) and lose the spread.
+- The pattern still appears on about one day in four by chance, which makes it memorable.
+- This agrees with the section 5 finding that session returns are uncorrelated.
+
 ## 5. Diagnostics that explain the negatives
 
 - **Cost curve.** The multi-timeframe breakout at 0x, 0.2x, 0.5x, 1.0x the

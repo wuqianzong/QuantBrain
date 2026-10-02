@@ -106,6 +106,123 @@ The independent follow-up with RSI and MACD confirmation is documented in
 [W/M strategy with RSI and MACD confirmation](wm-rsi-macd-study.md). Those
 indicators reduce some losses but do not produce a stable positive strategy.
 
+## Human-eye definition, tested on untouched 2005-2014 data (2026-10-01)
+
+The algorithmic shape might not match what a trader sees, so the user
+labelled 240 candidate charts (160 H4 and 80 H1, 2015-2026, cut at the
+neckline break with pair and date hidden). The labels were 42 Clear, 69 Weak
+and 129 Not.
+
+Measured shape features show what the eye favoured:
+
+- Lows at least about 7 bars apart (the strongest factor).
+- Lows within about 0.2 ATR of each other.
+- A neckline break within about 7 bars of the second low.
+- Balanced legs.
+
+The prior trend, pattern height, prominence and break strength did not
+matter. The user confirmed Rule A: separation >= 7 bars, |second minus first
+low| <= 0.25 ATR, and a break within 7 bars. On the labels it selected 45
+charts, of which 44% were Clear (base rate 18%) and 69% Clear or Weak.
+
+It was then tested once on OANDA 2005-2014 data that no study had used, with
+the earlier exits frozen (`research/fx_lab/wm_eye_study.py`, output in
+`artifacts/fx_lab/wm_eye_study_20261001/`). The control is the loose
+candidates that fail Rule A.
+
+| 2005-2014, mean net R | H4 eye | H4 control | H1 eye | H1 control |
+|---|---|---|---|---|
+| Trades | 369 | 2,412 | 2,032 | 6,405 |
+| Mean R (t) | +0.007 (0.20) | -0.070 (-4.6) | -0.073 (-5.1) | -0.061 (-7.3) |
+| 2005-2010 / 2011-2014 | +0.053 / -0.062 | -0.056 / -0.089 | -0.079 / -0.064 | -0.052 / -0.075 |
+| Positive pairs | 4/7 | 0/7 | 1/7 | 0/7 |
+| 2015-2026 cross-check (labelled period) | -0.088 | -0.063 | -0.067 | -0.081 |
+
+- The eye definition improves H4 by about 0.08 R per trade in 2005-2014
+  (difference t about 1.9), from clearly negative to break-even. It does not
+  help on H1, and it did not beat the control in 2015-2026.
+- Eye patterns at a real level do no better: H4 -0.022 R, H1 -0.083 R.
+- Trading the failed eye double test as a breakout (stop beyond the broken
+  extreme, 1.5 R or 2.5 R target) loses in every cell, from -0.09 to -0.21 R.
+- Verdict: no pass on either side. W/M has now been tested with the
+  mechanical shape, RSI/MACD confirmation, the trader's own eye, real price
+  levels and the failed-test breakout. None gives a retail edge on the FX
+  majors. Close this line of research unless a new mechanism appears.
+
+### Eye labels and RSI, MACD and ADX (exploratory, 2026-10-01)
+
+`research/fx_lab/wm_eye_indicators.py`, output in
+`artifacts/fx_lab/wm_eye_indicators_20261001/`. RSI(14), MACD(12, 26, 9) and
+ADX(14) are taken from bars up to the break, with an M mirrored.
+
+- **What the eye tracks** (Clear vs Not AUC). The strongest link is a MACD
+  cross in the trade direction between the second low and the break (0.61).
+  Next come a more oversold RSI at the second low (0.40, medians 43.9 vs 47.6)
+  and a lower ADX at the break (0.44, medians 18.5 vs 21.6). RSI divergence,
+  MACD histogram divergence, DI alignment and ADX before the pattern show no
+  relation (0.48 to 0.51).
+- **What predicts outcomes** (about 28,000 independent W/M trades, H1 and H4,
+  2005-2014 and 2015-2026). Among eye patterns on H4, no indicator has a
+  consistent relationship; tercile signs flip between periods. Across all
+  patterns, the only relationships consistent in both periods and both
+  timeframes are small and negative: a higher RSI at the break (Spearman
+  -0.04 to -0.10) and DI already aligned with the trade (-0.03 to -0.09) mean
+  slightly worse results.
+- No RSI, MACD or ADX tercile is profitable in both periods for any group.
+- The indicators partly describe what the eye sees, but they do not separate
+  winning from losing W/M trades.
+
+### Overstretch confirmation (exploratory, 2026-10-01)
+
+User hypothesis: a double bottom (top) should work after an overstretched move.
+The readings are taken at the pattern, not at the break, with thresholds fixed
+before the run (`research/fx_lab/wm_stretch_study.py`):
+
+- the lowest low at least 2 ATR below EMA(50);
+- the MACD line at the first low in the bottom 10% of its prior 250 bars;
+- -DI minus +DI of at least 20;
+- the lowest RSI between the lows at or below 30;
+- a stretch score counting how many of the four are extreme.
+
+Mirrored for an M.
+
+| Mean net R, 2005-2014 / 2015-2026 | Baseline | 2+ extremes | 3+ extremes | No extremes |
+|---|---|---|---|---|
+| H4 eye | +0.006 / -0.092 | -0.084 / -0.163 | -0.049 / -0.160 | +0.067 / -0.068 |
+| H4 all | -0.063 / -0.066 | -0.115 / -0.025 | -0.123 / +0.005 | -0.042 / -0.081 |
+| H1 eye | -0.070 / -0.070 | -0.080 / -0.091 | -0.077 / -0.093 | -0.076 / -0.059 |
+| H1 all | -0.060 / -0.076 | -0.083 / -0.081 | -0.084 / -0.089 | -0.058 / -0.076 |
+
+- Overstretch makes W/M worse, not better, on H1 and on the eye's H4 picks.
+- The only positive cells (H4 all, RSI-extreme or 3+ extremes in 2015-2026)
+  are clearly negative in 2005-2014.
+- The eye's labels do not weigh stretch: AUC 0.43-0.54, and the median
+  stretch score is 0 for every label.
+- This is consistent with the spike studies: in FX an overstretched move into
+  an extreme tends to continue, so a double test after it breaks down more
+  often than it reverses.
+
+### W/M as context for P1/P2 (pre-registered, 2026-10-01)
+
+`research/oanda_rule_based/p1p2_wm_context_study.py` tags each production
+P1/P2 trade (EUR/USD 442, USD/JPY 311). The tag records whether an H4 W/M
+completed within the previous 12 H4 bars (primary; 6 reported): in the trade's
+direction ("with"), against it, or neither. Patterns come from the loose
+detector and from the eye subset.
+
+- **Veto** (skip "against" trades). The change in total R, pre-2019 / 2019+, is:
+  - window 12, loose: EUR/USD +2.7 / -15.2, USD/JPY -2.9 / -1.6;
+  - window 12, eye: 0 / +2.2 and -3.0 / -0.9 (0-4 trades affected);
+  - window 6, loose: +0.8 / -3.1 and +1.8 / -3.1. This was a discovery
+    candidate on both pairs, then failed validation on both.
+- **Confirmation.** Trades after a matching W/M are not better: window 12,
+  loose, mean R -0.05 / +0.31 (EUR/USD) and +0.07 / +0.26 (USD/JPY), against
+  +0.26 / +0.23 and +0.24 / +0.32 with no recent pattern.
+- Eye-defined W/Ms almost never precede a P1/P2 entry: 1-6 of 753 trades
+  within two days. P1/P2 enters on trend continuation after the turn, while a
+  W/M marks the turn itself, so the pattern adds no information to P1/P2.
+- Verdict: no pass. P1/P2 is unchanged.
+
 ## Reproducibility
 
 - Study code: `research/fx_lab/wm_shape_study.py`

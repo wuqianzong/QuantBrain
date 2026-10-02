@@ -1,0 +1,18 @@
+{
+  "source": "artifacts/oanda_profile5/raw",
+  "horizon": 6,
+  "context": 4,
+  "near_atr": 0.75,
+  "positions": [0.0, 0.25, 0.5],
+  "slippage_pips_per_unit": 0.1,
+  "holding_penalty": 0.02,
+  "units": 128,
+  "fan_in": 4,
+  "winners": 8,
+  "trace_decay": 0.7,
+  "ridge_alpha": 10.0,
+  "seeds": [17, 43, 91],
+  "test_years": [2022, 2023, 2024, 2025, 2026],
+  "bootstrap_seed": 20260921,
+  "bootstrap_replicates": 3000
+}
