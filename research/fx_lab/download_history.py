@@ -30,6 +30,9 @@ JOBS: dict[str, tuple[str, str, str, str, int]] = {
     "usd_jpy_m5_2005_2014": ("USD_JPY", "M5", *HOLDOUT, 14),
     "eur_jpy_m5_2015_2026": ("EUR_JPY", "M5", *RECENT, 14),
     "gbp_jpy_m5_2015_2026": ("GBP_JPY", "M5", *RECENT, 14),
+    # D-018 (P5 ML rebuild): liquid G10 crosses, M15 bid/ask, full history.
+    **{f"{pair.lower()}_m15_2005_2026": (pair, "M15", HOLDOUT[0], RECENT[1], 40)
+       for pair in ("EUR_JPY", "GBP_JPY", "EUR_GBP", "AUD_JPY", "EUR_CHF", "EUR_AUD", "EUR_CAD", "AUD_NZD")},
     # Equity index CFDs (H1) for the month-end hedge-rebalancing test.
     **{f"{index.lower()}_h1_2004_2026": (index, "H1", "2004-12-01T00:00:00Z", RECENT[1], 180)
        for index in ("SPX500_USD", "EU50_EUR", "UK100_GBP", "JP225_USD", "AU200_AUD", "CH20_CHF")},
