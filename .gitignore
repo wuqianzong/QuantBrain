@@ -16,5 +16,6 @@ Live_Inference_Dump.jsonl
 agent/chatbot/
 # Telegram assistant: secrets and runtime state
 agent/assistant/.env
-agent/assistant/.gemini_keys
+agent/llm/.gemini_keys
+agent/llm/state/
 agent/assistant/state/

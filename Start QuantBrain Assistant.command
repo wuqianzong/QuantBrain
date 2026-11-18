@@ -17,8 +17,8 @@ if [[ -z "$PYTHON" ]]; then
   exit 1
 fi
 
-if [[ ! -f agent/assistant/.gemini_keys ]]; then
-  echo "agent/assistant/.gemini_keys is missing (one Gemini API key per line)."
+if [[ ! -f agent/llm/.gemini_keys ]]; then
+  echo "agent/llm/.gemini_keys is missing (one Gemini API key per line)."
   read -r "?Press Return to close..."
   exit 1
 fi

@@ -237,22 +237,26 @@ class OandaRuleBasedTrendTrader:
             "profile_2": {"status": "ENTRY_DISABLED"},
         }
 
-        for timeframe, snapshot in (("M5", market["M5"]), ("M15", market["M15"])):
-            previous = MacdCross(state["macd_cross"].get(timeframe, MacdCross.UNCERTAIN.value))
-            lookback = (
-                self.parameters.trade_macd_lookback
-                if timeframe == "M5"
-                else self.parameters.compared_macd_lookback
-            )
-            updated = current_macd_cross(
-                snapshot,
-                previous,
-                processed_candle_lookback=lookback,
-                shift=self.parameters.macd_shift,
-            )
-            if updated is not previous:
-                state["macd_cross"][timeframe] = updated.value
-                state_changed = True
+        completed_m5_bar = market["M5"]["candles"][-1]["time"]
+        evaluate_strategy = state.get("last_evaluated_m5_bar") != completed_m5_bar
+
+        if evaluate_strategy:
+            for timeframe, snapshot in (("M5", market["M5"]), ("M15", market["M15"])):
+                previous = MacdCross(state["macd_cross"].get(timeframe, MacdCross.UNCERTAIN.value))
+                lookback = (
+                    self.parameters.trade_macd_lookback
+                    if timeframe == "M5"
+                    else self.parameters.compared_macd_lookback
+                )
+                updated = current_macd_cross(
+                    snapshot,
+                    previous,
+                    processed_candle_lookback=lookback,
+                    shift=self.parameters.macd_shift,
+                )
+                if updated is not previous:
+                    state["macd_cross"][timeframe] = updated.value
+                    state_changed = True
 
         open_trades = self.broker.get_open_trades()
         pending_orders = self.broker.get_pending_orders()
@@ -262,12 +266,14 @@ class OandaRuleBasedTrendTrader:
         pending_orders = [
             item for item in pending_orders if str(item.get("id")) not in cancelled_ids
         ]
-        conversion = self._usd_to_home_conversion()
-        exit_actions, exit_checks, exits_changed = self._manage_exits(
-            state, open_trades, market, conversion
-        )
-        actions.extend(exit_actions)
-        state_changed = state_changed or exits_changed
+        exit_checks: list[dict[str, Any]] = []
+        if evaluate_strategy:
+            conversion = self._usd_to_home_conversion()
+            exit_actions, exit_checks, exits_changed = self._manage_exits(
+                state, open_trades, market, conversion
+            )
+            actions.extend(exit_actions)
+            state_changed = state_changed or exits_changed
 
         context = RuleBasedTrendContext(
             trade=market["M5"],
@@ -279,12 +285,17 @@ class OandaRuleBasedTrendTrader:
             compared_macd_cross=MacdCross(state["macd_cross"]["M15"]),
         )
         quote = market["quote"]
-        h4_bar = market["H4"]["candles"][-1]["time"]
+        h4_bar = market["frequency_h4_bar"]
         for profile, evaluator in (
             (1, self.entry_engines[1].profile1),
             (2, self.entry_engines[2].profile2),
         ):
             if profile not in self.settings.enabled_profiles:
+                continue
+            if not evaluate_strategy:
+                entry_results[f"profile_{profile}"] = {
+                    "status": "WAITING_FOR_NEW_COMPLETED_M5"
+                }
                 continue
             decision = evaluator(context, quote)
             key = f"profile_{profile}"
@@ -315,6 +326,9 @@ class OandaRuleBasedTrendTrader:
                 "accepted": action.get("accepted"),
             }
 
+        if evaluate_strategy:
+            state["last_evaluated_m5_bar"] = completed_m5_bar
+            state_changed = True
         if state_changed:
             self.store.save(state)
         result = {
@@ -323,6 +337,14 @@ class OandaRuleBasedTrendTrader:
             "enabled_profiles": list(self.settings.enabled_profiles),
             "instrument": self.settings.instrument,
             "quote_time": quote.time,
+            "strategy_clock": {
+                "completed_m5_bar": completed_m5_bar,
+                "completed_m15_bar": market["M15"]["candles"][-1]["time"],
+                "completed_scope_bar": market[market["scope"]]["candles"][-1]["time"],
+                "completed_h4_bar": market["H4"]["candles"][-1]["time"],
+                "frequency_h4_bar": h4_bar,
+                "evaluated": evaluate_strategy,
+            },
             "entry_results": entry_results,
             "risk_management": {
                 "open_positions_checked": sum(
@@ -390,12 +412,22 @@ class OandaRuleBasedTrendTrader:
         return actions
 
     def _market_context(self) -> dict[str, Any]:
-        candles = {
+        received = {
             timeframe: list(self.broker.get_candles(
                 self.settings.instrument, timeframe, self.settings.candle_count, self.settings.candle_price
             ))
             for timeframe in ("M5", "M15", "M30", "H4")
         }
+        candles = {
+            timeframe: [candle for candle in series if candle.complete]
+            for timeframe, series in received.items()
+        }
+        minimum = self.parameters.snapshots.minimum_candle_count
+        for timeframe, series in candles.items():
+            if len(series) < minimum:
+                raise ValueError(
+                    f"insufficient completed {timeframe} candles: {len(series)} < {minimum}"
+                )
         scope = select_legacy_scope(
             candles["M30"],
             candles["H4"],
@@ -403,7 +435,15 @@ class OandaRuleBasedTrendTrader:
             periods=self.parameters.entries.scope_ma_periods,
         )
         snapshots = {timeframe: self.builder.build(series, timeframe) for timeframe, series in candles.items()}
-        return {**snapshots, "scope": scope, "quote": self.broker.get_quote(self.settings.instrument)}
+        return {
+            **snapshots,
+            "scope": scope,
+            "quote": self.broker.get_quote(self.settings.instrument),
+            "frequency_h4_bar": received["H4"][-1].time,
+            "h4_clock_candles": [
+                candle.as_quantbrain_dict() for candle in received["H4"]
+            ],
+        }
 
     def _manage_exits(
         self,
@@ -444,7 +484,10 @@ class OandaRuleBasedTrendTrader:
                 profit_account_currency=profit_usd,
                 stop_loss=_dependent_price(trade, "stopLossOrder"),
                 take_profit=_dependent_price(trade, "takeProfitOrder"),
-                h4_bars_open=_h4_bars_open(str(trade["openTime"]), market["H4"]["candles"]),
+                h4_bars_open=_h4_bars_open(
+                    str(trade["openTime"]),
+                    market.get("h4_clock_candles", market["H4"]["candles"]),
+                ),
             )
             profile = _profile_for_magic(magic)
             if profile is None:
@@ -513,7 +556,9 @@ class OandaRuleBasedTrendTrader:
             if self.broker.config.allow_order_submission:
                 if decision.close_immediately:
                     self.broker.close_trade(trade_id)
-                    state["last_exit_h4_bar"][str(magic)] = market["H4"]["candles"][-1]["time"]
+                    state["last_exit_h4_bar"][str(magic)] = market.get(
+                        "frequency_h4_bar", market["H4"]["candles"][-1]["time"]
+                    )
                 else:
                     self.broker.replace_trade_orders(
                         trade_id,
@@ -557,7 +602,9 @@ class OandaRuleBasedTrendTrader:
         stale = set(state["trades"]) - active_ids
         for trade_id in stale:
             magic = int(state["trades"][trade_id]["legacy_magic"])
-            state["last_exit_h4_bar"][str(magic)] = market["H4"]["candles"][-1]["time"]
+            state["last_exit_h4_bar"][str(magic)] = market.get(
+                "frequency_h4_bar", market["H4"]["candles"][-1]["time"]
+            )
             del state["trades"][trade_id]
             changed = True
         return actions, checks, changed
@@ -716,7 +763,22 @@ def _dependent_price(trade: Mapping[str, Any], field: str) -> float:
 
 
 def _parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    normalized = value.replace("Z", "+00:00")
+    if "." in normalized:
+        prefix, remainder = normalized.split(".", 1)
+        zone_idx = -1
+        for delim in ("+", "-"):
+            idx = remainder.find(delim)
+            if idx != -1:
+                zone_idx = idx
+                break
+        if zone_idx != -1:
+            fraction = remainder[:zone_idx]
+            zone = remainder[zone_idx:]
+            normalized = f"{prefix}.{fraction[:6]}{zone}"
+        else:
+            normalized = f"{prefix}.{remainder[:6]}"
+    return datetime.fromisoformat(normalized)
 
 
 def _h4_bars_open(opened_at: str, h4_candles: Sequence[Mapping[str, Any]]) -> int:

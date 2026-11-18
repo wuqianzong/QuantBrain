@@ -7,8 +7,8 @@
 Configuration (environment, or agent/assistant/.env):
     ASSISTANT_TELEGRAM_ENV_FILE  file holding QB_NOTIFY_TELEGRAM_BOT_TOKEN and
                                  QB_NOTIFY_TELEGRAM_CHAT_ID (default: .env.live)
-    ASSISTANT_GEMINI_KEYS_FILE   one Gemini API key per line (default agent/assistant/.gemini_keys)
-    ASSISTANT_MODELS             comma list, tried in order (default gemini-3.5-flash-lite,gemini-3.1-flash-lite)
+    ASSISTANT_MODELS             optional model order for this assistant; otherwise the
+                                 shared default (see agent/llm: keys, models, quota record)
     ASSISTANT_CONSOLES           e.g. demo=http://127.0.0.1:8765,live=http://127.0.0.1:8766
 """
 from __future__ import annotations
@@ -64,13 +64,12 @@ class _SingleInstance:
 def build_assistant(settings: dict[str, str]):
     from agent.assistant.agent import Assistant
     from agent.assistant.console_tools import ConsoleTools
-    from agent.assistant.llm_pool import GeminiPool
+    from agent.llm import shared_pool
 
-    keys = Path(settings.get("ASSISTANT_GEMINI_KEYS_FILE", str(HERE / ".gemini_keys")))
-    models = [m.strip() for m in settings.get("ASSISTANT_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",") if m.strip()]
+    models = [m.strip() for m in settings.get("ASSISTANT_MODELS", "").split(",") if m.strip()] or None
     consoles = dict(item.split("=", 1) for item in settings.get(
         "ASSISTANT_CONSOLES", "demo=http://127.0.0.1:8765,live=http://127.0.0.1:8766").split(",") if "=" in item)
-    pool = GeminiPool.from_key_file(keys, models=models, state_path=STATE / "llm_pool.json")
+    pool = shared_pool(models)
     return Assistant(model=pool, tools=ConsoleTools(consoles)), pool
 
 

@@ -2,6 +2,7 @@
 rem Windows launcher for the QuantBrain DEMO console. Double-click to start.
 rem Same behaviour as "Start QuantBrain Demo.command" on macOS.
 setlocal
+title QuantBrain DEMO
 cd /d "%~dp0"
 set "PYTHONUTF8=1"
 call "%~dp0ops\windows\find-python.cmd"

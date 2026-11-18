@@ -1,21 +1,28 @@
-"""Free-tier Gemini pool: rotate across API keys and models on quota errors.
+"""Free-tier Gemini pool shared by QuantBrain agents.
 
-Same behaviour as the banking chatbot's pool (agent/chatbot llm_service): a
-429 / RESOURCE_EXHAUSTED moves to the next key; when every key is exhausted for
-a model, the next model in the list is tried from key #1 (each model has its
-own daily quota per key). Additions:
+Rotates across API keys and models on quota errors (the same scheme as the
+banking chatbot): a 429 moves to the next key; when every key is exhausted for
+a model, the next model is tried from the first key (each model has its own
+daily quota per key).
 
-* exhausted (model, key) pairs are remembered until the next Pacific-time day
-  (when the free quota resets), so a restart does not hammer them again;
-* calls use Gemini's REST API directly (standard library only), with native
-  function calling, so no SDK is needed on the trading PC.
+* Daily-quota exhaustion is remembered until the Pacific-time reset in a state
+  file shared by every agent process on the machine (file-locked, merged on
+  every update), so one agent never retries keys another has used up, and a
+  restart does not hammer them again. Keys are recorded by a short SHA-256
+  fingerprint, never in clear text.
+* A per-minute 429 only cools that key down for 65 seconds, in-process.
+* Calls use Gemini's REST API directly (standard library only) with native
+  function calling, so no SDK is needed.
 
-The rest of the assistant talks to the ``ChatModel`` protocol only, so another
-provider can be added without touching the agent (model-agnostic runtime).
+Agents depend on the ``ChatModel`` protocol, so another provider can be added
+without changing them (model-agnostic runtime).
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -70,6 +77,33 @@ def _is_daily_quota(raw: bytes) -> bool:
     return "perday" in text or "per day" in text or "per_day" in text or "daily" in text
 
 
+def key_fingerprint(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path):
+    """Exclusive lock shared by every process using the same state file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)  # retries for up to 10 s
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def quota_day(now: datetime | None = None) -> str:
     moment = (now or datetime.now(timezone.utc)) + _QUOTA_DAY_OFFSET
     return moment.date().isoformat()
@@ -85,7 +119,7 @@ class GeminiPool:
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     sleep: Callable[[float], None] = time.sleep
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
-    _exhausted: dict[str, set[int]] = field(default_factory=dict, init=False, repr=False)
+    _exhausted: dict[str, set[str]] = field(default_factory=dict, init=False, repr=False)
     _day: str = field(default="", init=False, repr=False)
     _cooldown: dict[tuple[str, int], float] = field(default_factory=dict, init=False, repr=False)
     monotonic: Callable[[], float] = time.monotonic
@@ -94,7 +128,8 @@ class GeminiPool:
     def __post_init__(self) -> None:
         if not self.keys:
             raise ValueError("the Gemini key pool is empty")
-        self._load_state()
+        self._ids = [key_fingerprint(key) for key in self.keys]
+        self._sync()
 
     @classmethod
     def from_key_file(cls, path: Path, **kwargs: Any) -> "GeminiPool":
@@ -109,28 +144,33 @@ class GeminiPool:
         if today != self._day:
             self._day, self._exhausted = today, {}
 
-    def _load_state(self) -> None:
-        self._roll_day()
-        if self.state_path and self.state_path.exists():
-            try:
-                saved = json.loads(self.state_path.read_text(encoding="utf-8"))
-                if saved.get("day") == self._day:
-                    self._exhausted = {m: set(v) for m, v in saved.get("exhausted", {}).items()}
-            except (ValueError, OSError):
-                pass
-
-    def _save_state(self) -> None:
-        if not self.state_path:
-            return
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"day": self._day, "exhausted": {m: sorted(v) for m, v in self._exhausted.items()}}
-        self.state_path.write_text(json.dumps(payload), encoding="utf-8")
-
-    def remaining(self) -> dict[str, int]:
-        """Keys still usable today, per model."""
+    def _sync(self, mark: tuple[str, str] | None = None) -> None:
+        """Merge exhaustion records with the shared state file (and add ``mark``)."""
         with self._lock:
             self._roll_day()
-            return {m: len(self.keys) - len(self._exhausted.get(m, set())) for m in self.models}
+            if mark:
+                self._exhausted.setdefault(mark[0], set()).add(mark[1])
+            if not self.state_path:
+                return
+            with _file_lock(self.state_path.with_suffix(".lock")):
+                try:
+                    saved = json.loads(self.state_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    saved = {}
+                if saved.get("day") == self._day:
+                    for model, ids in (saved.get("exhausted") or {}).items():
+                        self._exhausted.setdefault(model, set()).update(str(i) for i in ids if isinstance(i, str))
+                payload = {"day": self._day, "exhausted": {m: sorted(v) for m, v in self._exhausted.items()}}
+                if payload != saved:
+                    temporary = self.state_path.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(payload), encoding="utf-8")
+                    os.replace(temporary, self.state_path)
+
+    def remaining(self) -> dict[str, int]:
+        """Keys still usable today, per model (as recorded by every agent)."""
+        self._sync()
+        with self._lock:
+            return {m: sum(1 for i in self._ids if i not in self._exhausted.get(m, set())) for m in self.models}
 
     # --- calls ---------------------------------------------------------------
 
@@ -144,11 +184,12 @@ class GeminiPool:
             body["tools"] = [{"functionDeclarations": list(tools)}]
         payload = json.dumps(body).encode("utf-8")
         last_error = "no attempt"
+        self._sync()  # pick up keys other agents have exhausted
         for model in self.models:
             for index, key in enumerate(self.keys):
                 with self._lock:
                     self._roll_day()
-                    if index in self._exhausted.get(model, set()):
+                    if self._ids[index] in self._exhausted.get(model, set()):
                         continue
                     if self._cooldown.get((model, index), 0.0) > self.monotonic():
                         continue
@@ -163,11 +204,10 @@ class GeminiPool:
                     return candidates[0]["content"]
                 if status == 429:
                     daily = _is_daily_quota(raw)
-                    with self._lock:
-                        if daily:
-                            self._exhausted.setdefault(model, set()).add(index)
-                            self._save_state()
-                        else:
+                    if daily:
+                        self._sync(mark=(model, self._ids[index]))
+                    else:
+                        with self._lock:
                             self._cooldown[(model, index)] = self.monotonic() + 65.0
                     last_error = f"{model} key#{index + 1} {'daily' if daily else 'per-minute'} quota"
                     continue

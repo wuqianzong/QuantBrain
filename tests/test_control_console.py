@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from http import HTTPStatus
 import tempfile
 import unittest
 from dataclasses import fields, replace
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from quantbrain.brokers.oanda import OandaConfig
 from quantbrain.control import StrategyControlStore
@@ -169,6 +170,24 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertEqual(account["account_id"], "••••-001"[-8:])
         self.assertEqual(account["environment"], "PRACTICE")
         self.assertFalse(account["orders_enabled"])
+
+    def test_authorized_accounts_includes_financial_metrics_for_subaccounts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                MultiAccountFakeBroker(),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            accounts = supervisor.authorized_accounts()
+        self.assertEqual(len(accounts), 2)
+        self.assertEqual(accounts[0]["currency"], "SGD")
+        self.assertEqual(accounts[0]["balance"], "100000.00")
+        self.assertEqual(accounts[0]["nav"], "100000.00")
+        self.assertEqual(accounts[1]["currency"], "USD")
+        self.assertEqual(accounts[1]["balance"], "100000.00")
+        self.assertEqual(accounts[1]["nav"], "100000.00")
 
     def test_console_update_wakes_validated_store(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -388,6 +407,31 @@ class ControlConsoleTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_identity_endpoint_does_not_build_full_broker_status(self) -> None:
+        supervisor = MagicMock()
+        supervisor.instance_id = "demo"
+        supervisor.environment = "practice"
+        application = MagicMock()
+        application.supervisor = supervisor
+        handler = make_handler(application)
+        with patch.object(handler, "_host_allowed", return_value=True), patch.object(
+            handler, "_json"
+        ) as send_json:
+            instance = object.__new__(handler)
+            instance.path = "/api/identity"
+            instance.do_GET()
+        send_json.assert_called_once_with(
+            HTTPStatus.OK,
+            {
+                "instance": {
+                    "instance_id": "demo",
+                    "environment": "practice",
+                    "live": False,
+                }
+            },
+        )
+        supervisor.public_status.assert_not_called()
 
     def test_response_to_disconnected_browser_is_dropped_quietly(self) -> None:
         class ClosedSocket:
@@ -645,6 +689,50 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertEqual(set(totals), {"SGD", "USD"})
         self.assertEqual(totals["SGD"]["net_pl"], 7.6)
 
+    def test_audited_trade_is_tagged_and_excluded_from_reports_and_drift(self) -> None:
+        import json as _json
+
+        broker = FakeBroker(False)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exclusions = root / "exclusions.json"
+            exclusions.write_text(_json.dumps({
+                "schema_version": 1,
+                "exclusions": [{
+                    "account_key": _account_key("practice", broker.config.account_id),
+                    "trade_id": "11",
+                    "classification": "intrabar_only_signal",
+                    "reason": "No completed-candle signal.",
+                }],
+            }))
+            reference = root / "reference.json"
+            reference.write_text(_json.dumps({
+                "schema_version": 1,
+                "references": {"EUR_USD": {"net_r": [2.0, -1.0, -1.0, 2.0, -1.0] * 40}},
+            }))
+            supervisor = PracticeStrategySupervisor(
+                broker,  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(root / "control.json"),
+                RuleBasedOandaSettings(state_path=root / "rule.json"),
+                OandaH3ShadowSettings(state_path=root / "shadow.json"),
+                performance_exclusions_path=exclusions,
+                drift_reference_path=reference,
+            )
+            report = supervisor.closed_trade_report([broker.config.account_id])
+            drift = supervisor.refresh_drift()
+
+        excluded = next(item for item in report["accounts"][0]["trades"] if item["trade_id"] == "11")
+        self.assertTrue(excluded["excluded_from_performance"])
+        self.assertEqual(excluded["exclusion_classification"], "intrabar_only_signal")
+        self.assertEqual(report["accounts"][0]["summary"]["raw_trade_count"], 2)
+        self.assertEqual(report["accounts"][0]["summary"]["excluded_trade_count"], 1)
+        self.assertEqual(report["accounts"][0]["summary"]["trade_count"], 1)
+        self.assertAlmostEqual(report["accounts"][0]["summary"]["net_pl"], -0.0001)
+        self.assertEqual(drift["excluded_trade_count"], 1)
+        self.assertEqual(drift["samples"], [])
+        self.assertEqual(broker.transaction_requests, 0)
+
     def test_closed_trade_report_converts_into_a_selected_account_currency(self) -> None:
         from quantbrain.domain import Quote
 
@@ -775,6 +863,19 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertFalse(unmanaged["managed"])
         self.assertIsNone(unmanaged["profile"])
 
+    def test_public_status_timestamps_the_open_position_broker_check(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = PracticeStrategySupervisor(
+                FakeBroker(False),  # type: ignore[arg-type]
+                FakeBroker(False),  # type: ignore[arg-type]
+                StrategyControlStore(Path(directory) / "control.json"),
+                RuleBasedOandaSettings(state_path=Path(directory) / "rule.json"),
+                OandaH3ShadowSettings(state_path=Path(directory) / "shadow.json"),
+            )
+            status = supervisor.public_status()
+        self.assertIn("open_positions_checked_at", status)
+        self.assertEqual(datetime.fromisoformat(status["open_positions_checked_at"]).tzinfo, timezone.utc)
+
     def test_exit_management_actions_produce_readable_activity_entries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             supervisor = PracticeStrategySupervisor(
@@ -819,6 +920,8 @@ class ControlConsoleTests(unittest.TestCase):
         self.assertLess(guard, backend_branch)
         self.assertLess(backend_branch, first_fetch)
         self.assertIn("It cannot run as a file opened directly from Finder", source)
+        self.assertIn("if (statusRefreshInFlight) return", source)
+        self.assertIn("Broker checked", source)
 
 
 if __name__ == "__main__":

@@ -28,3 +28,12 @@ scale of 1.0. See
 The complete human-readable definition, usage guidance, change behavior, and
 side-by-side EUR/USD and USD/JPY values are maintained in
 `docs/architecture/p1p2-production-parameter-reference.md`.
+
+`performance_trade_exclusions.json` is the reviewed exception registry for
+trades proven invalid by a causal audit. The console keeps those trades visible
+and leaves the OANDA ledger unchanged, but omits them from report totals,
+performance summaries, and strategy-drift warnings. Entries are scoped by the
+anonymous account key and OANDA trade ID so an exclusion cannot leak into a
+different subaccount or the live environment. Set
+`QB_PERFORMANCE_EXCLUSIONS_PATH` only when an instance needs a different
+registry.

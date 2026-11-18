@@ -145,6 +145,9 @@
     .positions-table tbody tr { transition: background 0.15s; }
     .positions-table tbody tr:hover { background: rgba(255, 255, 255, 0.035); }
     .positions-table tbody tr:last-child td { border-bottom: 0; }
+    .positions-table tbody tr.performance-excluded { opacity: .58; background: rgba(245, 158, 11, .055); }
+    .positions-table tbody tr.performance-excluded .pl-negative,
+    .positions-table tbody tr.performance-excluded .pl-positive { text-decoration: line-through; color: var(--muted); }
     .instrument-col { font-weight: 750; color: #ffffff; letter-spacing: 0.02em; }
     .side-chip {
       display: inline-flex;
@@ -1271,6 +1274,7 @@
 
 
     let firstLoad = true;
+    let statusRefreshInFlight = false;
     const toast = (message, bad=false) => {
       const el = document.querySelector('.toast'); el.textContent = message;
       el.className = `toast show${bad ? ' bad' : ''}`;
@@ -2315,6 +2319,9 @@
       } else {
         message.textContent = 'Live trades are consistent with the validated backtest edge.';
       }
+      if (drift.excluded_trade_count) {
+        message.textContent += ` ${drift.excluded_trade_count} audited false trade${drift.excluded_trade_count === 1 ? '' : 's'} excluded.`;
+      }
       overall.replaceChildren(driftChip(drift.status), message);
       document.querySelector('#drift-updated').textContent = drift.generated_at ? `Checked ${new Date(drift.generated_at).toLocaleString()}` : '—';
       const errors = document.querySelector('#drift-errors');
@@ -2518,6 +2525,9 @@
       meta.textContent = summary.trade_count
         ? `${summary.trade_count} trade${summary.trade_count === 1 ? '' : 's'} · ${summary.wins}W / ${summary.losses}L · ${winRate}% won\nP/L ${signedMoney(summary.realized_pl)} · financing ${signedMoney(summary.financing)}`
         : 'No closed trades';
+      if (summary.excluded_trade_count) {
+        meta.textContent += `\n${summary.excluded_trade_count} audited false trade${summary.excluded_trade_count === 1 ? '' : 's'} excluded`;
+      }
       meta.style.whiteSpace = 'pre-line';
       card.append(label, net, meta);
       if (converted) {
@@ -2593,6 +2603,10 @@
       rows.forEach(t => {
         const pl = t.realized_pl == null ? null : Number(t.realized_pl);
         const tr = document.createElement('tr');
+        if (t.excluded_from_performance) {
+          tr.className = 'performance-excluded';
+          tr.title = `Excluded from performance and warnings: ${t.exclusion_reason || 'audited false trade'}`;
+        }
         const sideTd = document.createElement('td');
         const sideSpan = document.createElement('span');
         sideSpan.className = `side-chip ${t.side === 'BUY' ? 'side-buy' : 'side-sell'}`;
@@ -2601,7 +2615,10 @@
         const managedTd = document.createElement('td');
         const tag = document.createElement('span');
         tag.className = `managed-tag ${t.managed ? 'yes' : 'no'}`;
-        tag.textContent = t.managed ? `P${t.profile} · ${t.magic}` : 'Unmanaged';
+        tag.textContent = t.excluded_from_performance
+          ? `Excluded · P${t.profile}`
+          : t.managed ? `P${t.profile} · ${t.magic}` : 'Unmanaged';
+        if (t.excluded_from_performance) tag.title = t.exclusion_reason || 'Excluded from performance';
         managedTd.appendChild(tag);
         tr.append(
           cell(`${t.account.name} · ${t.account.masked_account_id}`),
@@ -2702,6 +2719,8 @@
     };
 
     const refresh = async () => {
+      if (statusRefreshInFlight) return;
+      statusRefreshInFlight = true;
       try {
         const response = await fetch('/api/status', {cache:'no-store'});
         if (!response.ok) throw new Error(`Status request failed (${response.status})`);
@@ -2781,10 +2800,14 @@
           document.querySelector('#drift-updated').dataset.seen = data.drift.generated_at;
           if (!document.querySelector('[data-tab="warnings"]').hidden) loadDrift();
         }
-        document.querySelector('#positions-refresh').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        const positionsCheckedAt = data.open_positions_checked_at
+          ? new Date(data.open_positions_checked_at)
+          : new Date();
+        document.querySelector('#positions-refresh').textContent = `Broker checked ${positionsCheckedAt.toLocaleTimeString()}`;
         document.querySelector('#refreshed').textContent = `Updated ${new Date().toLocaleTimeString()}`;
         firstLoad = false;
       } catch (error) { toast(error.message, true); }
+      finally { statusRefreshInFlight = false; }
     };
 
     cards.forEach(card => {

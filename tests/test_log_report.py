@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from quantbrain.services.log_report import analyze_forward_ledger, analyze_records
+from quantbrain.performance_exclusions import TradeExclusion, TradeExclusionRegistry
+from quantbrain.services.log_report import (
+    _parse_timestamp,
+    analyze_forward_ledger,
+    analyze_records,
+)
 
 
 class LogReportTests(unittest.TestCase):
@@ -150,6 +155,50 @@ class LogReportTests(unittest.TestCase):
         self.assertEqual(group["observed_max_favorable_unrealized_pl"], 8.0)
         self.assertEqual(report["open_trade_marks"], 2)
         self.assertEqual(report["coverage"]["account-a"]["maximum_gap_seconds"], 300.0)
+
+    def test_parse_timestamp_supports_nanoseconds(self) -> None:
+        parsed = _parse_timestamp("2026-10-06T11:15:54.404961377Z")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.microsecond, 404961)
+        self.assertIsNone(_parse_timestamp(12345))
+        self.assertIsNone(_parse_timestamp("invalid-date"))
+
+    def test_forward_ledger_excludes_audited_trade_records(self) -> None:
+        registry = TradeExclusionRegistry([
+            TradeExclusion("account-a", "21", "intrabar_only_signal", "False signal")
+        ])
+        records = [
+            {
+                "event": "performance.transaction.recorded",
+                "account_key": "account-a",
+                "transaction_id": "11",
+                "strategy_transaction": True,
+                "instrument": "USD_JPY",
+                "profile": 1,
+                "trade_opened": {"trade_id": "21"},
+            },
+            {
+                "event": "performance.transaction.recorded",
+                "account_key": "account-a",
+                "transaction_id": "12",
+                "strategy_transaction": True,
+                "instrument": "USD_JPY",
+                "profile": 1,
+                "trades_closed": [{"trade_id": "21"}],
+                "realized_pl": -10.0,
+                "net_after_costs": -10.0,
+            },
+        ]
+        report = analyze_forward_ledger(records, registry)
+        operational = analyze_records(records, registry)
+
+        self.assertEqual(report["raw_strategy_transactions"], 2)
+        self.assertEqual(report["excluded_strategy_transactions"], 2)
+        self.assertEqual(report["strategy_transactions"], 0)
+        self.assertEqual(report["by_pair_profile"], [])
+        self.assertEqual(operational["transactions"]["count"], 0)
+        self.assertEqual(operational["transactions"]["excluded_count"], 2)
+        self.assertEqual(operational["transactions"]["net_after_costs"], 0.0)
 
 
 if __name__ == "__main__":

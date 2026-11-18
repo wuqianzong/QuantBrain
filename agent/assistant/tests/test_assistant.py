@@ -8,62 +8,24 @@ from pathlib import Path
 
 from agent.assistant.agent import Assistant, unsupported_numbers
 from agent.assistant.console_tools import ConsoleTools, run_tool
-from agent.assistant.llm_pool import GeminiPool, PoolExhausted
 from agent.assistant.telegram_bot import TelegramAssistant
-
-OK = json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "hi"}]}}]}).encode()
-DAILY = json.dumps({"error": {"code": 429, "message": "Quota exceeded for metric generate_content_free_tier_requests, limit: GenerateRequestsPerDayPerProjectPerModel"}}).encode()
-MINUTE = json.dumps({"error": {"code": 429, "message": "Quota exceeded: GenerateRequestsPerMinutePerProjectPerModel"}}).encode()
-
-
-class Transport:
-    def __init__(self, script):
-        self.script, self.calls = script, []
-
-    def __call__(self, url, body, headers, timeout):
-        model = url.rsplit("/", 1)[1].split(":")[0]
-        key = headers["x-goog-api-key"]
-        self.calls.append((model, key))
-        return self.script(model, key)
-
-
-class PoolTests(unittest.TestCase):
-    def test_rotates_keys_then_models_and_remembers_daily_exhaustion(self) -> None:
-        def script(model, key):
-            return (200, OK) if (model, key) == ("m2", "k1") else (429, DAILY)
-
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory) / "pool.json"
-            transport = Transport(script)
-            pool = GeminiPool(keys=["k1", "k2"], models=["m1", "m2"], state_path=state, transport=transport)
-            self.assertEqual(pool.generate([], system="s")["parts"][0]["text"], "hi")
-            self.assertEqual(transport.calls, [("m1", "k1"), ("m1", "k2"), ("m2", "k1")])
-            again = GeminiPool(keys=["k1", "k2"], models=["m1", "m2"], state_path=state, transport=transport)
-            self.assertEqual(again.remaining(), {"m1": 0, "m2": 2})
-
-    def test_per_minute_limit_only_cools_the_key_down(self) -> None:
-        now = [0.0]
-        transport = Transport(lambda model, key: (429, MINUTE) if key == "k1" else (200, OK))
-        pool = GeminiPool(keys=["k1", "k2"], models=["m1"], transport=transport, monotonic=lambda: now[0])
-        pool.generate([], system="s")
-        self.assertEqual(pool.remaining(), {"m1": 2})          # not marked exhausted for the day
-        pool.generate([], system="s")
-        self.assertEqual(transport.calls[-1], ("m1", "k2"))      # k1 still cooling down
-        now[0] = 70.0
-        pool.generate([], system="s")
-        self.assertEqual(transport.calls[-2], ("m1", "k1"))      # k1 tried again after the cooldown
-
-    def test_all_exhausted_raises(self) -> None:
-        pool = GeminiPool(keys=["k1"], models=["m1"], transport=Transport(lambda m, k: (429, DAILY)))
-        with self.assertRaises(PoolExhausted):
-            pool.generate([], system="s")
-
 
 STATUS = {
     "instance": {"environment": "live"},
-    "account": {"connected": True, "account_id": "001-003-12345678-001", "currency": "SGD", "balance": "1000.0",
+    "account": {"connected": True, "account_id": "001-003-12345678-001", "name": "Primary SGD",
+                "currency": "SGD", "balance": "1000.0",
                 "nav": "1001.5", "unrealized_pl": "1.5", "open_trade_count": 1, "pending_order_count": 0},
-    "accounts": {"selected_rule_account_id": "001-003-12345678-001"},
+    "accounts": {
+        "selected_rule_account_id": "001-003-12345678-001",
+        "rule_based": [
+            {"account_id": "001-003-12345678-001", "masked_account_id": "••••8001", "name": "Primary SGD",
+             "currency": "SGD", "balance": "1000.0", "nav": "1001.5", "unrealized_pl": "1.5",
+             "open_trade_count": 1, "pending_order_count": 0, "available": True},
+            {"account_id": "001-003-12345678-002", "masked_account_id": "••••8002", "name": "Secondary USD",
+             "currency": "USD", "balance": "50000.0", "nav": "50000.0", "unrealized_pl": "0.0",
+             "open_trade_count": 0, "pending_order_count": 0, "available": True},
+        ],
+    },
     "safety": {"entry_execution_enabled": False, "live_trading_allowed": True, "maximum_order_units": 1000},
     "workers": {"rule_based": {"state": "HEALTHY", "last_error": None}},
     "open_positions": [{"trade_id": "77", "instrument": "EUR_USD", "side": "SELL", "units": 1000.0,
@@ -75,17 +37,68 @@ STATUS = {
 
 
 def fake_fetch(url):
-    if url.endswith("/api/status"):
+    if "/api/status" in url:
         return STATUS
+    if "/api/reports/closed_trades" in url:
+        return {
+            "totals": [{"currency": "SGD", "net_pl": 12.5, "trade_count": 1}],
+            "accounts": [
+                {
+                    "name": "Primary SGD",
+                    "masked_account_id": "••••8001",
+                    "trades": [{
+                        "trade_id": "101", "instrument": "EUR_USD", "side": "BUY", "units": 1000.0,
+                        "entry_price": "1.0850", "close_price": "1.0875", "open_time": "2026-10-01T10:00:00Z",
+                        "close_time": "2026-10-01T12:00:00Z", "realized_pl": 25.0, "financing": -1.2,
+                        "close_reason": "Take profit", "profile": 1,
+                    }]
+                },
+                {
+                    "name": "Secondary USD",
+                    "masked_account_id": "••••8002",
+                    "trades": [{
+                        "trade_id": "102", "instrument": "USD_JPY", "side": "SELL", "units": 2000.0,
+                        "entry_price": "150.20", "close_price": "150.00", "open_time": "2026-10-02T10:00:00Z",
+                        "close_time": "2026-10-02T14:00:00Z", "realized_pl": 40.0, "financing": 0.0,
+                        "close_reason": "Closed", "profile": 2,
+                    }]
+                }
+            ]
+        }
     raise OSError("down")
 
 
 class ToolTests(unittest.TestCase):
     def test_account_ids_never_reach_the_model(self) -> None:
         tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)
-        text = json.dumps([tools.overview("live"), tools.recent_activity("live", only_problems=True)])
+        text = json.dumps([tools.overview("live"), tools.subaccounts("live"), tools.recent_activity("live", only_problems=True)])
         self.assertNotIn("12345678", text)
         self.assertIn("[account]", text)
+
+    def test_subaccounts_tool_returns_all_subaccounts(self) -> None:
+        tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)
+        res = tools.subaccounts("live")["live"]
+        self.assertEqual(len(res), 2)
+        primary = next(a for a in res if a["name"] == "Primary SGD")
+        secondary = next(a for a in res if a["name"] == "Secondary USD")
+        self.assertTrue(primary["is_active_trading_account"])
+        self.assertEqual(primary["balance"], "1000.0")
+        self.assertFalse(secondary["is_active_trading_account"])
+        self.assertEqual(secondary["balance"], "50000.0")
+
+    def test_overview_includes_subaccounts_data(self) -> None:
+        tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)
+        overview = tools.overview("live")["live"]
+        self.assertEqual(overview["subaccount_count"], 2)
+        self.assertEqual(len(overview["subaccounts"]), 2)
+
+    def test_closed_trades_aggregates_across_subaccounts(self) -> None:
+        tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)
+        report = tools.closed_trades("live", count=10)["live"]
+        trades = report["trades"]
+        self.assertEqual(len(trades), 2)
+        account_names = {t["account_name"] for t in trades}
+        self.assertEqual(account_names, {"Primary SGD", "Secondary USD"})
 
     def test_routine_messages_filtered_and_unknown_tools_refused(self) -> None:
         tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)

@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "description": "Audited trades retained in the raw OANDA ledger but excluded from strategy performance, drift warnings, and report totals.",
+  "exclusions": [
+    {
+      "active": true,
+      "environment": "practice",
+      "account_key": "47f83f8b23d60083",
+      "trade_id": "2074",
+      "instrument": "EUR_USD",
+      "profile": 1,
+      "opened_at": "2026-10-06T11:15:54Z",
+      "classification": "intrabar_only_signal",
+      "reason": "Causal replay found no valid P1/P2 entry on a completed M5 candle.",
+      "evidence": "docs/architecture/p1p2-completed-bar-live-parity-audit.md"
+    },
+    {
+      "active": true,
+      "environment": "practice",
+      "account_key": "47f83f8b23d60083",
+      "trade_id": "2070",
+      "instrument": "USD_JPY",
+      "profile": 1,
+      "opened_at": "2026-10-06T09:00:23Z",
+      "classification": "intrabar_only_signal",
+      "reason": "Causal replay found no valid P1/P2 entry on a completed M5 candle.",
+      "evidence": "docs/architecture/p1p2-completed-bar-live-parity-audit.md"
+    },
+    {
+      "active": true,
+      "environment": "practice",
+      "account_key": "47f83f8b23d60083",
+      "trade_id": "3656",
+      "instrument": "USD_JPY",
+      "profile": 1,
+      "opened_at": "2026-10-14T01:00:18Z",
+      "classification": "intrabar_only_signal",
+      "reason": "Causal replay found no valid P1/P2 entry on a completed M5 candle.",
+      "evidence": "docs/architecture/p1p2-completed-bar-live-parity-audit.md"
+    },
+    {
+      "active": true,
+      "environment": "practice",
+      "account_key": "47f83f8b23d60083",
+      "trade_id": "4962",
+      "instrument": "EUR_USD",
+      "profile": 2,
+      "opened_at": "2026-10-30T17:48:35Z",
+      "classification": "intrabar_only_signal",
+      "reason": "Causal replay found no valid P1/P2 entry on a completed M5 candle.",
+      "evidence": "docs/architecture/p1p2-completed-bar-live-parity-audit.md"
+    }
+  ]
+}

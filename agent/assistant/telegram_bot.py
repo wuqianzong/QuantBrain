@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from agent.assistant.llm_pool import ModelCallFailed, PoolExhausted
+from agent.llm import ModelCallFailed, PoolExhausted
 
 LOGGER = logging.getLogger("quantbrain.assistant.telegram")
 HELP = ("Ask me about the QuantBrain consoles in plain language, for example:\n"

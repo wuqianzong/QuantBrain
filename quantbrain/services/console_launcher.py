@@ -111,6 +111,9 @@ def prepare_environment(
         )
     environ.update(parse_env_file(env_file))
     environ["OANDA_ENVIRONMENT"] = spec.environment
+    # The foreground console is an operational display for both instances.
+    # File logging remains enabled independently.
+    environ["QB_LOG_CONSOLE"] = "true"
     for key, value in spec.defaults.items():
         if not environ.get(key, "").strip():
             environ[key] = value
@@ -128,13 +131,22 @@ def running_environment(url: str) -> str | None:
     holds the port.
     """
 
-    try:
-        with urllib.request.urlopen(f"{url}/api/status", timeout=2) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError):
-        return None
-    except ValueError:
-        return "unknown"
+    payload: object | None = None
+    for endpoint, timeout in (("/api/identity", 2), ("/api/status", 10)):
+        try:
+            with urllib.request.urlopen(f"{url}{endpoint}", timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if endpoint == "/api/identity" and exc.code == 404:
+                continue
+            return "unknown"
+        except (urllib.error.URLError, OSError):
+            if endpoint == "/api/identity":
+                continue
+            return None
+        except ValueError:
+            return "unknown"
     instance = payload.get("instance") if isinstance(payload, dict) else None
     if isinstance(instance, dict) and isinstance(instance.get("environment"), str):
         return instance["environment"]
@@ -202,6 +214,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     environment = os.environ["OANDA_ENVIRONMENT"]
     url = console_url()
     label = "DEMO" if args.instance == "demo" else "LIVE"
+    if os.name == "nt":
+        os.system(f"title QuantBrain {label}")
+    else:
+        print(
+            f"\033]0;QuantBrain {label} · {os.environ['QB_INSTANCE_ID']} · "
+            f"{os.environ['QB_CONSOLE_PORT']}\007",
+            end="",
+            flush=True,
+        )
     print(f"Starting QuantBrain {label} console ({os.environ['QB_INSTANCE_ID']})...")
     print(f"Open: {url}")
     if args.instance == "live":

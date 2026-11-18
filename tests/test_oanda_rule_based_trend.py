@@ -10,6 +10,7 @@ from quantbrain.services.oanda_rule_based_trend import (
     OandaRuleBasedTrendTrader,
     RuleBasedOandaSettings,
     _h4_bars_open,
+    _parse_time,
     _profile_for_magic,
     _trade_identity,
 )
@@ -169,6 +170,28 @@ class OandaRuleBasedTrendTests(unittest.TestCase):
         self.assertEqual(_h4_bars_open("2026-01-01T04:59:00Z", candles), 3)
         self.assertEqual(_h4_bars_open("2026-01-01T05:01:00Z", candles), 2)
 
+    def test_parse_time_and_h4_age_support_nanosecond_timestamps(self) -> None:
+        parsed_open = _parse_time("2026-10-06T09:00:23.610256932Z")
+        self.assertEqual(parsed_open.year, 2026)
+        self.assertEqual(parsed_open.month, 10)
+        self.assertEqual(parsed_open.day, 6)
+        self.assertEqual(parsed_open.hour, 9)
+        self.assertEqual(parsed_open.minute, 0)
+        self.assertEqual(parsed_open.second, 23)
+        self.assertEqual(parsed_open.microsecond, 610256)
+
+        parsed_candle = _parse_time("2026-10-06T09:00:00.000000000Z")
+        self.assertEqual(parsed_candle.microsecond, 0)
+
+        candles = [
+            {"time": "2026-10-06T01:00:00.000000000Z"},
+            {"time": "2026-10-06T05:00:00.000000000Z"},
+            {"time": "2026-10-06T09:00:00.000000000Z"},
+            {"time": "2026-10-06T13:00:00.000000000Z"},
+        ]
+        # Position opened at 09:00:23.610256932Z is on the 09:00 bar (index 2), 1 bar from latest (index 3)
+        self.assertEqual(_h4_bars_open("2026-10-06T09:00:23.610256932Z", candles), 1)
+
     def test_dry_run_builds_all_legacy_timeframes_without_broker_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             broker = FakeRuleBroker()
@@ -188,6 +211,59 @@ class OandaRuleBasedTrendTests(unittest.TestCase):
         )
         self.assertEqual(result["risk_management"]["open_positions_checked"], 0)
         self.assertEqual(result["risk_management"]["exit_actions_created"], 0)
+
+    def test_market_context_discards_forming_candles(self) -> None:
+        class IncompleteTailBroker(FakeRuleBroker):
+            def get_candles(self, instrument, granularity, count, price="M"):
+                candles = list(super().get_candles(instrument, granularity, count, price))
+                candles[-1] = Candle(
+                    time=candles[-1].time,
+                    open=candles[-1].open,
+                    high=candles[-1].high,
+                    low=candles[-1].low,
+                    close=candles[-1].close + 0.01,
+                    volume=candles[-1].volume,
+                    complete=False,
+                )
+                return candles
+
+        broker = IncompleteTailBroker()
+        trader = OandaRuleBasedTrendTrader(
+            broker, RuleBasedOandaSettings(candle_count=320)
+        )
+
+        market = trader._market_context()
+
+        self.assertEqual(
+            market["M5"]["candles"][-1]["time"],
+            "2026-01-14T06:00:00Z",
+        )
+        self.assertEqual(market["frequency_h4_bar"], "2026-01-14T07:00:00Z")
+
+    def test_strategy_evaluates_each_completed_m5_bar_once(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            broker = FakeRuleBroker()
+            trader = OandaRuleBasedTrendTrader(
+                broker,
+                RuleBasedOandaSettings(
+                    candle_count=320,
+                    state_path=Path(directory) / "state.json",
+                ),
+            )
+
+            first = trader.run_once()
+            second = trader.run_once()
+
+        self.assertTrue(first["strategy_clock"]["evaluated"])
+        self.assertFalse(second["strategy_clock"]["evaluated"])
+        self.assertEqual(
+            second["entry_results"]["profile_1"]["status"],
+            "WAITING_FOR_NEW_COMPLETED_M5",
+        )
+        self.assertEqual(
+            second["entry_results"]["profile_2"]["status"],
+            "WAITING_FOR_NEW_COMPLETED_M5",
+        )
 
     def test_disabled_profile_cancels_pending_entry_without_disabling_exits(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

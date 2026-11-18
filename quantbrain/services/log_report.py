@@ -10,8 +10,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from quantbrain.performance_exclusions import (
+    TradeExclusionRegistry,
+    transaction_is_excluded,
+)
 
-def analyze_records(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+
+def analyze_records(
+    records: Iterable[Mapping[str, Any]],
+    exclusions: TradeExclusionRegistry | None = None,
+) -> dict[str, Any]:
+    exclusions = exclusions or TradeExclusionRegistry()
     event_counts: Counter[str] = Counter()
     cycle_statuses: Counter[str] = Counter()
     error_events: Counter[str] = Counter()
@@ -19,6 +28,7 @@ def analyze_records(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     approved_count = 0
     inference_duration_total = 0.0
     transaction_count = 0
+    excluded_transaction_count = 0
     realized_pl = 0.0
     financing = 0.0
     commission = 0.0
@@ -42,6 +52,9 @@ def analyze_records(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             approved_count += int(record.get("verdict") is True)
             inference_duration_total += _number(record.get("duration_ms"))
         elif event == "performance.transaction.recorded":
+            if transaction_is_excluded(record, exclusions):
+                excluded_transaction_count += 1
+                continue
             transaction_count += 1
             realized_pl += _number(record.get("realized_pl"))
             financing += _number(record.get("financing"))
@@ -77,6 +90,7 @@ def analyze_records(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         },
         "transactions": {
             "count": transaction_count,
+            "excluded_count": excluded_transaction_count,
             "realized_pl": realized_pl,
             "financing": financing,
             "commission": commission,
@@ -129,7 +143,11 @@ def read_jsonl(path: str | Path) -> tuple[list[Mapping[str, Any]], int]:
     return records, invalid_lines
 
 
-def analyze_forward_ledger(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+def analyze_forward_ledger(
+    records: Iterable[Mapping[str, Any]],
+    exclusions: TradeExclusionRegistry | None = None,
+) -> dict[str, Any]:
+    exclusions = exclusions or TradeExclusionRegistry()
     records = list(records)
     transactions: dict[tuple[str, str], Mapping[str, Any]] = {}
     latest_accounts: dict[str, Mapping[str, Any]] = {}
@@ -150,8 +168,18 @@ def analyze_forward_ledger(records: Iterable[Mapping[str, Any]]) -> dict[str, An
         elif event == "performance.trade.snapshot" and record.get("trade_id") is not None:
             trade_snapshots[(account_key, str(record["trade_id"]))].append(record)
 
-    strategy_transactions = [
+    raw_strategy_transactions = [
         item for item in transactions.values() if item.get("strategy_transaction") is True
+    ]
+    excluded_strategy_transactions = [
+        item
+        for item in raw_strategy_transactions
+        if transaction_is_excluded(item, exclusions)
+    ]
+    strategy_transactions = [
+        item
+        for item in raw_strategy_transactions
+        if not transaction_is_excluded(item, exclusions)
     ]
     groups: defaultdict[tuple[str, str, int], list[Mapping[str, Any]]] = defaultdict(list)
     for item in strategy_transactions:
@@ -256,6 +284,8 @@ def analyze_forward_ledger(records: Iterable[Mapping[str, Any]]) -> dict[str, An
         "records": len(records),
         "unique_transactions": len(transactions),
         "strategy_transactions": len(strategy_transactions),
+        "raw_strategy_transactions": len(raw_strategy_transactions),
+        "excluded_strategy_transactions": len(excluded_strategy_transactions),
         "latest_accounts": {
             key: {
                 field: value.get(field)
@@ -290,17 +320,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log-dir", default="logs")
     parser.add_argument("--forward-ledger")
+    parser.add_argument(
+        "--performance-exclusions",
+        default="config/performance_trade_exclusions.json",
+    )
     parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
     records, invalid_lines = read_log_directory(args.log_dir)
-    report = analyze_records(records)
+    exclusions = TradeExclusionRegistry.from_file(args.performance_exclusions)
+    report = analyze_records(records, exclusions)
     report["records_read"] = len(records)
     report["invalid_lines"] = invalid_lines
     ledger_path = args.forward_ledger or str(
         Path(args.log_dir).expanduser() / "oanda_forward_ledger.jsonl"
     )
     ledger_records, ledger_invalid = read_jsonl(ledger_path)
-    report["forward_ledger"] = analyze_forward_ledger(ledger_records)
+    report["forward_ledger"] = analyze_forward_ledger(ledger_records, exclusions)
+    report["performance_exclusions"] = {
+        "path": args.performance_exclusions,
+        "active_trade_count": len(exclusions),
+    }
     report["forward_ledger"]["path"] = ledger_path
     report["forward_ledger"]["invalid_lines"] = ledger_invalid
     print(json.dumps(report, indent=None if args.compact else 2, sort_keys=True))
@@ -350,7 +389,22 @@ def _parse_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        normalized = value.replace("Z", "+00:00")
+        if "." in normalized:
+            prefix, remainder = normalized.split(".", 1)
+            zone_idx = -1
+            for delim in ("+", "-"):
+                idx = remainder.find(delim)
+                if idx != -1:
+                    zone_idx = idx
+                    break
+            if zone_idx != -1:
+                fraction = remainder[:zone_idx]
+                zone = remainder[zone_idx:]
+                normalized = f"{prefix}.{fraction[:6]}{zone}"
+            else:
+                normalized = f"{prefix}.{remainder[:6]}"
+        return datetime.fromisoformat(normalized)
     except ValueError:
         return None
 

@@ -27,20 +27,23 @@ closed trades and P/L", "Any warnings?", "Is the strategy drifting?".
   model.
 - One assistant process at a time (a lock prevents two Telegram pollers).
 
-## Models: the free Gemini pool
+## Models: the shared free Gemini pool
 
-`llm_pool.py` rotates through the keys in `.gemini_keys` (one per line,
-git-ignored) and the models in `ASSISTANT_MODELS`. The default is
-`gemini-3.5-flash-lite` first, then `gemini-3.1-flash-lite`, the same scheme as
-the banking chatbot.
+The assistant uses the shared pool in `agent/llm/`, which any QuantBrain agent
+can use (`from agent.llm import shared_pool, ask`).
 
+- The pool rotates through the keys in `agent/llm/.gemini_keys` (one per line,
+  git-ignored) and the models `gemini-3.5-flash-lite`, then
+  `gemini-3.1-flash-lite`.
 - A daily-quota 429 retires that key for that model until the Pacific-time
-  reset. The retirement is remembered in `state/llm_pool.json` across
-  restarts.
+  reset. The retirement is recorded in `agent/llm/state/gemini_pool.json`,
+  which every agent process shares, so no agent retries keys another has used
+  up. Keys appear there only as fingerprints.
 - A per-minute 429 only cools that key down for 65 seconds.
 
-A typical question uses 2-3 calls. Other providers can be added behind the
-`ChatModel` protocol without touching the agent.
+A typical question uses 2-3 calls. Set `ASSISTANT_MODELS` to give the
+assistant its own model order; other providers can be added behind the
+`ChatModel` protocol.
 
 Console data (positions, P/L, balances) is sent to Google's Gemini free tier,
 which may use it to improve its models. Account IDs and tokens are never sent.
@@ -61,7 +64,8 @@ Configuration comes from the environment or `agent/assistant/.env`:
 
 - `ASSISTANT_TELEGRAM_ENV_FILE` is where the bot token and chat ID are read
   (default `.env.live`).
-- `ASSISTANT_GEMINI_KEYS_FILE`, `ASSISTANT_MODELS` and `ASSISTANT_CONSOLES` set
-  the keys file, models and console addresses.
+- `ASSISTANT_MODELS` and `ASSISTANT_CONSOLES` set the model order and console
+  addresses. Keys and the quota record are configured in `agent/llm`.
 
-Tests: `python -m unittest discover -s agent/assistant/tests -t .`
+Tests: `python -m unittest discover -s agent/assistant/tests -t .` and
+`python -m unittest discover -s agent/llm/tests -t .`

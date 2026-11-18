@@ -10,8 +10,8 @@ if not defined QB_PYTHON (
   pause
   exit /b 1
 )
-if not exist "agent\assistant\.gemini_keys" (
-  echo agent\assistant\.gemini_keys is missing ^(one Gemini API key per line^).
+if not exist "agent\llm\.gemini_keys" (
+  echo agent\llm\.gemini_keys is missing ^(one Gemini API key per line^).
   pause
   exit /b 1
 )

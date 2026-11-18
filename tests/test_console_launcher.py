@@ -4,13 +4,14 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from quantbrain import fileio
 from quantbrain.services import console_launcher
 from quantbrain.services.console_launcher import (
     parse_env_file,
     prepare_environment,
+    running_environment,
     supervise,
 )
 
@@ -50,6 +51,7 @@ class EnvFileTests(unittest.TestCase):
             self.assertEqual(environ["OANDA_ENVIRONMENT"], "practice")
             self.assertEqual(environ["QB_INSTANCE_ID"], "demo")
             self.assertEqual(environ["QB_CONSOLE_PORT"], "9000")
+            self.assertEqual(environ["QB_LOG_CONSOLE"], "true")
 
             (project / ".env.demo").write_text("QB_CONSOLE_PORT=8765\n", encoding="utf-8")
             environ = {}
@@ -75,6 +77,7 @@ class EnvFileTests(unittest.TestCase):
             self.assertEqual(environ["QB_CONSOLE_PORT"], "8766")
             self.assertEqual(environ["QB_RUNTIME_DIR"], "runtime/live")
             self.assertEqual(environ["QB_LOG_DIR"], "runtime/live")
+            self.assertEqual(environ["QB_LOG_CONSOLE"], "true")
             self.assertNotIn("QB_LIVE_TRADING_ALLOWED", environ)
 
 
@@ -100,6 +103,17 @@ class SuperviseTests(unittest.TestCase):
             console_launcher, "_run_console", side_effect=KeyboardInterrupt
         ):
             self.assertEqual(supervise("127.0.0.1", "8765"), 0)
+
+
+class RunningEnvironmentTests(unittest.TestCase):
+    def test_prefers_lightweight_identity_endpoint(self) -> None:
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = (
+            b'{"instance":{"environment":"practice"}}'
+        )
+        with patch.object(console_launcher.urllib.request, "urlopen", return_value=response) as urlopen:
+            self.assertEqual(running_environment("http://127.0.0.1:8765"), "practice")
+        urlopen.assert_called_once_with("http://127.0.0.1:8765/api/identity", timeout=2)
 
 
 class ReplaceFileTests(unittest.TestCase):

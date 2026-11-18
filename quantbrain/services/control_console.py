@@ -38,6 +38,7 @@ from quantbrain.notifications import (
     transaction_notifications,
 )
 from quantbrain.performance import OandaPerformanceMonitor
+from quantbrain.performance_exclusions import TradeExclusionRegistry
 from quantbrain.services.oanda_h3_shadow import OandaH3ShadowSettings, OandaH3ShadowTrader
 from quantbrain.strategy_drift import STATUS_RANK, DriftMonitor, trade_r
 from quantbrain.services.oanda_multi_currency_trend import OandaMultiCurrencyTrendTrader
@@ -132,6 +133,14 @@ def _trade_summary(trades: list[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _report_trade_summary(trades: list[Mapping[str, Any]]) -> dict[str, Any]:
+    included = [item for item in trades if not item.get("excluded_from_performance")]
+    summary = _trade_summary(included)
+    summary["raw_trade_count"] = len(trades)
+    summary["excluded_trade_count"] = len(trades) - len(included)
+    return summary
+
+
 def _convert_summary(summary: Mapping[str, Any], rate: float) -> dict[str, Any]:
     converted = dict(summary)
     for field in ("realized_pl", "financing", "net_pl"):
@@ -178,6 +187,7 @@ class PracticeStrategySupervisor:
         drift_reference_path: str | Path | None = None,
         drift_samples_path: str | Path | None = None,
         drift_poll_seconds: float = 900.0,
+        performance_exclusions_path: str | Path | None = None,
     ) -> None:
         if broker.config.environment != shadow_broker.config.environment:
             raise ValueError("rule and shadow brokers must use the same environment")
@@ -207,6 +217,9 @@ class PracticeStrategySupervisor:
         )
         self._forward_ledger_path = Path(
             forward_ledger_path or state_directory / "oanda_forward_ledger.jsonl"
+        )
+        self._performance_exclusions = TradeExclusionRegistry.from_file(
+            performance_exclusions_path
         )
         self._performance_poll_seconds = performance_poll_seconds
         self._performance_bootstrap_transaction_id = performance_bootstrap_transaction_id
@@ -511,6 +524,11 @@ class PracticeStrategySupervisor:
                                 "masked_account_id": _masked_account_id(account_id),
                                 "name": str(summary.get("alias") or "Unnamed OANDA account"),
                                 "currency": summary.get("currency"),
+                                "balance": summary.get("balance"),
+                                "nav": summary.get("NAV"),
+                                "unrealized_pl": summary.get("unrealizedPL"),
+                                "open_trade_count": summary.get("openTradeCount"),
+                                "pending_order_count": summary.get("pendingOrderCount"),
                                 "hedging_enabled": summary.get("hedgingEnabled"),
                                 "available": True,
                             }
@@ -522,6 +540,11 @@ class PracticeStrategySupervisor:
                                 "masked_account_id": _masked_account_id(account_id),
                                 "name": "API access unavailable",
                                 "currency": None,
+                                "balance": None,
+                                "nav": None,
+                                "unrealized_pl": None,
+                                "open_trade_count": None,
+                                "pending_order_count": None,
                                 "hedging_enabled": None,
                                 "available": False,
                                 "error": str(exc),
@@ -534,6 +557,11 @@ class PracticeStrategySupervisor:
                         "masked_account_id": _masked_account_id(current),
                         "name": "Account discovery failed",
                         "currency": None,
+                        "balance": None,
+                        "nav": None,
+                        "unrealized_pl": None,
+                        "open_trade_count": None,
+                        "pending_order_count": None,
                         "hedging_enabled": None,
                         "available": False,
                         "error": str(exc),
@@ -658,12 +686,13 @@ class PracticeStrategySupervisor:
             info = authorized[account_id]
             entry: dict[str, Any] = {
                 "account_id": account_id,
+                "account_key": _account_key(self.environment, account_id),
                 "masked_account_id": info["masked_account_id"],
                 "name": info["name"],
                 "currency": info["currency"],
             }
             if not info.get("available"):
-                entry.update(trades=[], summary=_trade_summary([]),
+                entry.update(trades=[], summary=_report_trade_summary([]),
                              error="API access unavailable for this account")
             else:
                 try:
@@ -672,14 +701,20 @@ class PracticeStrategySupervisor:
                     )
                 except Exception as exc:
                     entry.update(trades=[], error=str(exc))
-                entry["summary"] = _trade_summary(entry["trades"])
+                for trade in entry["trades"]:
+                    exclusion = self._performance_exclusions.get(
+                        entry["account_key"], trade.get("trade_id")
+                    )
+                    if exclusion is not None:
+                        trade.update(exclusion.public_fields())
+                entry["summary"] = _report_trade_summary(entry["trades"])
             accounts.append(entry)
         by_currency: dict[str, list[dict[str, Any]]] = {}
         for entry in accounts:
             if entry["trades"]:
                 by_currency.setdefault(str(entry["currency"]), []).extend(entry["trades"])
         totals = [
-            {"currency": currency, **_trade_summary(trades)}
+            {"currency": currency, **_report_trade_summary(trades)}
             for currency, trades in sorted(by_currency.items())
         ]
         report: dict[str, Any] = {
@@ -724,12 +759,25 @@ class PracticeStrategySupervisor:
                         "financing": trade["financing_reporting"],
                     }
                     for trade in entry["trades"]
+                    if not trade.get("excluded_from_performance")
                 )
         return {
             "currency": target,
             "rates": {currency: round(rate, 6) for currency, rate in rates.items()},
             "rates_at": _utc_now(),
-            "summary": _trade_summary(converted_trades),
+            "summary": {
+                **_trade_summary(converted_trades),
+                "raw_trade_count": sum(
+                    entry["summary"]["raw_trade_count"]
+                    for entry in accounts
+                    if str(entry["currency"]) in rates
+                ),
+                "excluded_trade_count": sum(
+                    entry["summary"]["excluded_trade_count"]
+                    for entry in accounts
+                    if str(entry["currency"]) in rates
+                ),
+            },
             "unconverted": unconverted,
         }
 
@@ -830,18 +878,26 @@ class PracticeStrategySupervisor:
             return dict(result)
         samples: list[dict[str, Any]] = []
         errors: list[str] = []
+        excluded_trade_count = 0
         changed = False
         for account in self.authorized_accounts():
             if not account.get("available"):
                 continue
             account_id = account["account_id"]
             try:
-                rows = self._account_closed_trades(account_id, 500, 300.0)
+                # OANDA's closed-trades endpoint is dependable at 100 records;
+                # some account gateways return an empty page for larger counts.
+                rows = self._account_closed_trades(account_id, 100, 300.0)
             except Exception as exc:
                 errors.append(f"{account['masked_account_id']}: {exc}")
                 continue
             for row in rows:
                 if not row["managed"] or row["instrument"] not in self._drift_monitor.instruments:
+                    continue
+                if self._performance_exclusions.get(
+                    _account_key(self.environment, account_id), row.get("trade_id")
+                ) is not None:
+                    excluded_trade_count += 1
                     continue
                 key = f"{account_id}:{row['trade_id']}"
                 sample = self._drift_samples.get(key)
@@ -883,6 +939,7 @@ class PracticeStrategySupervisor:
             "generated_at": _utc_now(),
             **evaluation,
             "errors": errors,
+            "excluded_trade_count": excluded_trade_count,
             "references": self._drift_monitor.provenance,
         }
         self._record_drift_changes(result)
@@ -957,6 +1014,8 @@ class PracticeStrategySupervisor:
         with self._lock:
             workers = {name: asdict(status) for name, status in self._statuses.items()}
             activity = list(reversed(self._activity))[:40]
+        open_positions = self.open_positions()
+        open_positions_checked_at = _utc_now()
         return {
             "instance": {
                 "instance_id": self.instance_id,
@@ -973,7 +1032,8 @@ class PracticeStrategySupervisor:
             "control": control,
             "workers": workers,
             "activity": activity,
-            "open_positions": self.open_positions(),
+            "open_positions": open_positions,
+            "open_positions_checked_at": open_positions_checked_at,
             "rule_pairs": self.rule_pair_status(),
             "performance_monitor": self.performance_monitor_status(),
             "drift": self.drift_summary(),
@@ -1535,6 +1595,18 @@ def make_handler(application: ConsoleApplication) -> type[BaseHTTPRequestHandler
             path = urlparse(self.path).path
             if path == "/":
                 self._send(application.html(), "text/html; charset=utf-8")
+            elif path == "/api/identity":
+                supervisor = application.supervisor
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "instance": {
+                            "instance_id": supervisor.instance_id,
+                            "environment": supervisor.environment,
+                            "live": supervisor.environment == "live",
+                        }
+                    },
+                )
             elif path == "/api/status":
                 self._json(HTTPStatus.OK, application.supervisor.public_status())
             elif path == "/api/drift":
@@ -1855,6 +1927,11 @@ def build_application() -> ConsoleApplication:
                 "QB_DRIFT_SAMPLES_PATH", "strategy_drift_samples.json"
             ),
             drift_poll_seconds=float(os.getenv("QB_DRIFT_POLL_SECONDS", "900")),
+            performance_exclusions_path=os.getenv(
+                "QB_PERFORMANCE_EXCLUSIONS_PATH",
+                "config/performance_trade_exclusions.json",
+            ).strip()
+            or None,
     )
     supervisor.notifier = notifier_from_environment(instance_id, environment)
     return ConsoleApplication(supervisor)

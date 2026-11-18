@@ -14,13 +14,14 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from agent.assistant.console_tools import TOOL_DECLARATIONS, ConsoleTools, run_tool
-from agent.assistant.llm_pool import ChatModel
+from agent.llm import ChatModel
 
 SYSTEM_PROMPT = """You are the operator's assistant for QuantBrain, an automated FX trading system with two consoles: DEMO (practice money) and LIVE (real money).
 
 Rules:
 - Answer only from the results of your tools. Never guess or invent numbers, prices, trades or statuses. If the tools do not have it, say so.
 - Always say whether information is from DEMO or LIVE. Treat LIVE as the important one.
+- You can access all authorized subaccounts via the 'subaccounts' and 'overview' tools, and closed trades across all subaccounts via 'closed_trades'. Distinguish subaccounts by name or masked ID.
 - You can only read. You cannot place, close or modify trades, or change any setting. If asked to, say you cannot and that the operator must use the console.
 - If a console is not reachable, say so plainly.
 - Be brief: this is a Telegram chat. Use short lines, no tables, no markdown headers. Give currency with amounts.
