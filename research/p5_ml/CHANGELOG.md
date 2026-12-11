@@ -260,3 +260,226 @@ Each frozen decision in `spec/decisions.md` changes only through an entry here.
 - The by-hour pattern (0/4 UTC positive) is post hoc and decays after
   2015, so it is not a lead. The next step must change the horizon or
   carrier, not features or execution alone.
+
+## CR-036 (2026-11-19): declare the selection-policy study (D-021)
+
+- The E1 gate (base + F3, cost-aware score) is fixed. Five policies
+  are tested: training-percentile thresholds at 80/90/95/98, and a
+  predicted net > 0.
+- Pass: a selected mean with a 99% CI above 0, above a 20-run
+  shuffled null, positive in both halves and two-thirds of pairs,
+  positive control detected, and ≥ 250 trades a year.
+- E1 is refit only to recover training-score thresholds, and the refit
+  must reproduce the saved scores exactly.
+
+## CR-037 (2026-11-19): record D-021
+
+- No selection policy passes. Every 99% CI spans 0, and every policy
+  loses in the second half. The best is P02, +0.077 R at 754 trades a
+  year, driven by 2012–14.
+- The top-tail curve is not monotone, so narrowing the selection does
+  not reliably add. The dominant pattern is decay after about 2016.
+- Next is D-022 (capacity), judged under P10, with results reported by
+  period; a recency-weighted or rolling training window is a
+  candidate lever.
+
+## CR-038 (2026-11-19): declare regime choice with path-dependent exits (D-022)
+
+- Replaces the capacity study. Each T0 decision has up to four options:
+  trend buy/sell (2 ATR stop, 3 ATR trailing stop, 5-day limit) and
+  reversion buy/sell (target at the H1 SMA20, 2 ATR stop, 24 h limit),
+  simulated on M15 bid/ask with stop-first fills.
+- Stage 0: a bar-flip surrogate checks that the simulator averages
+  −cost. Stage 1: TF and MR gates (base + F3), taking the best option;
+  policies RZ and R20, Bonferroni over 2; C1–C5 as before.
+
+## CR-039 (2026-11-19): revise D-022 before running (practitioner review)
+
+Nothing was run under CR-038. Changes and reasons:
+- **Financing added** (adverse 2% a year per side, triple on
+  Wednesday; profile-7 convention): about 0.05 R a night, roughly 0.35 R
+  on a 5-day trend trade. It was missing and would have flattered
+  trend. Stop slippage of half a spread was also added.
+- **Portfolio evaluation:** one position per pair, daily
+  mark-to-market, Sharpe with a CI, replacing a per-trade mean over
+  heavily overlapping positions.
+- **Rule baselines B1 (time-series momentum) and B2 (er72 regime
+  rule):** the gate must beat them (C7), or the edge belongs to the
+  rule, not ML.
+- **One pooled gate** with family as a feature, avoiding the
+  winner's-curse bias of a max over separately trained models.
+- **Recency-weighted training (W3)** against expanding (W0), because of
+  D-021's decay.
+- **Plateau check** over 8 exit neighbours (C6), with no tuning.
+- **Deflated Sharpe ≥ 0.95** (N = 50) is required before the test set.
+- **Stage 0** now also reports real-minus-surrogate structure by F3
+  regime.
+
+## CR-040 (2026-11-19): record the D-022 stage 0 result; stage 1 not run
+
+- The simulator check formally fails (TF buy +0.0106 against ±0.01),
+  but a zero-spread surrogate shows the P&L mechanics are unbiased. The
+  exit-spread attribution was fixed; the ±0.01 band is about 2 se, too
+  tight.
+- The trend exit is mis-scaled: in H1 ATR, 99% of TF trades stop out in
+  about 27 h. Costs are 0.33 R (TF) and 0.23 R (MR) against 0.15 R for
+  the fixed 24 h exit, which raises ρ_req to about 0.09.
+- Real ≈ surrogate unconditionally; regime effects ≤ 0.09 R. The next
+  step is a declared deviation rescaling the exits to D1 ATR.
+
+## CR-041 (2026-11-19): declare D-022a, exits rescaled to D1 ATR
+
+- One change after seeing the stage 0 option outcomes (no gate
+  outcomes): every ATR-scaled exit parameter, R and financing use D1
+  ATR(14) on the New York 17:00 day, from the last closed day.
+- The zero-spread surrogate check becomes required; both simulator
+  tolerances become max(2 se, 0.01 R).
+- New go rule: stage 1 runs only if the checks pass and at least one
+  family has ρ_req ≤ 0.06.
+
+## CR-042 (2026-11-19): record the D-022a stage 0 result; stage 1 not run
+
+- D1 ATR fixed the scale: TF holds about 6.5 days, spread + slippage is
+  0.033 R, and ρ_req is 0.038–0.041 (meets the ≤ 0.06 go threshold).
+- Both checks fail for TF from surrogate path drift (TF buy and sell
+  equal and opposite; correlation 1.00 with path drift; buy/sell
+  average +0.001 ± 0.005). The mechanics are unbiased; the checks
+  need a drift-neutral statistic and a path-level se.
+- No structure: drift-neutral real − surrogate is TF −0.006, MR −0.011.
+
+## CR-043 (2026-11-20): declare D-022b
+
+- Stage 0 checks become drift-neutral: a buy/sell average per family,
+  with a path-level se and a max(2 se, 0.01 R) tolerance. Stage 0 is
+  rerun with these checks; option outcomes are unchanged.
+- Pins the stage 1 details before any gate fit: rows and join, W3
+  weights, the portfolio's daily mark-to-market, B1/B2 definitions,
+  the CI levels for C1–C7, and the order (null, control and neighbours
+  only for an arm passing C1, C3, C5 and C7).
+
+## CR-044 (2026-11-20): record the D-022b stage 0 rerun and the D-022 stage 1 result
+
+- Drift-neutral checks pass (TF −0.0004 ± 0.0025, MR −0.002 ± 0.005);
+  the go rule is met.
+- Stage 1: both gate arms and both rule baselines lose. W0 Sharpe
+  −0.80 (CI −1.46, −0.14), W3 −1.14, B1 −1.07, B2 −1.00. Gate ρ on TF
+  is −0.003. C1, C3 and C7 fail, so the null, control and neighbours
+  are not run. D-022 ends; regime choice with these exits is rejected
+  on these features.
+- Added `s04i_stage1.py`; `s04i_regime_exit.py` gains the D1 ATR and
+  drift-neutral checks.
+
+## CR-045 (2026-11-20): declare D-023, daily-checked hold on the E1 gate
+
+- Entry: the D-020 E1 gate at the D-021 P10 rule, with the scores reused
+  unchanged. Exit X1: a daily re-check that holds while the gross
+  forecast covers the next day's financing and the opposite side
+  doesn't qualify. Reference X0: a 24 h close.
+- A target-free pre-check stops the study if the mean hold is under
+  36 h.
+- Tests C1–C6 on X1 (C2 is the paired gain over X0); neighbours are a
+  4-hourly check and a stricter hold. The study is in `s05a`.
+
+## CR-046 (2026-11-20): record the D-023 pre-check
+
+- X1 mean hold 55 h (≥ 36 h): it continues. 31% fewer round trips than
+  X0, 2.29 against 1.30 days held per round trip. The 4 h check (N1)
+  churns more than X0.
+- Added `s05a_signal_hold.py` (rows, precheck).
+- Open item: N2's "training median" needs a declared choice before C6.
+
+## CR-047 (2026-11-20): record the D-023 P&L result
+
+- X1 Sharpe −0.10 (CI −0.63, +0.47) against X0 −0.12; X1 − X0 +0.027
+  (paired CI −0.22, +0.27). C1, C2 and C3 fail, so C4 and C6 are not
+  run; D-023 ends.
+- Before financing, X1 gains +0.026 R per trade over X0. The stressed
+  financing on the longer hold (+0.030 R) cancels it.
+- The 2010–14 edge decays in 2015–19 and 2020–24 under both exits.
+- Added the P&L stage to `s05a_signal_hold.py`.
+
+## CR-048 (2026-11-20): declare D-024 stage A (exit research, edge anatomy)
+
+- New windows: design 2010–2019; exit validation 2020 to TEST_START,
+  opened once in stage D.
+- A1 IC decay by horizon and period, with a stop rule if 2016–19 has no
+  IC; A2 P10 edge curve (gross vs side-year drift, net); A3 the
+  incremental information of trade state over the current score; A4
+  the spread profile by hour.
+- Go rules: stage B if a horizon beats 24 h by ≥ 0.03 R net; stage C if
+  the trade-state ρ gain has its CI above 0. DSR N becomes 100.
+
+## CR-049 (2026-11-20): record the D-024 stage A result
+
+- A1: score IC peaks at 8–12 h (2010–15 +0.035, 2016–19 +0.020) and
+  fades by 24–48 h. The stop rule does not fire.
+- A2: the best horizon besides 24 h is 12 h, +0.016 R (< 0.03), so go B
+  fails. Holding past 24 h only adds cost.
+- A3: trade state adds no information (gain CIs include 0), so go C
+  fails.
+- A4: the spread is cheapest at 13–19 UTC and peaks at 21–22 UTC.
+- Exit stages B and C are not run. The exit-validation window remains
+  unopened. Added `s05b_exit_anatomy.py`.
+
+## CR-050 (2026-11-20): declare D-025, cost-aware gate at 8 h / 12 h
+
+- Two arms (H8, H12). Training target: gross move; score: net of known
+  entry spread, forecast exit spread and financing; P10 rule plus
+  score > 0. Portfolio as D-023.
+- Development 2010–2019 with C1–C5 (adding C3's 2016–19 per-trade
+  condition). Validation 2020 to TEST_START, opened once for the
+  frozen arm. Counts 2 trials toward the DSR (N = 100). The study is
+  in `s05c`.
+
+## CR-051 (2026-11-20): record the D-025 development result
+
+- H8 ρ 0.064 (headroom 1.08), H12 ρ 0.061 (1.10): the first gates
+  with ρ > ρ_req. ρ is 0.05–0.06 in 2016–19.
+- Sharpe +0.44 / +0.50, positive in both halves and in 2016–19, but
+  the 97.5% CIs include 0 (C1 fails). Pairs positive 9/14 and 7/15 (C3
+  fails). Nothing frozen; validation unopened.
+- Post hoc: profit concentrated at 0 UTC entries and on sells.
+- Added `s05c_short_horizon.py`.
+
+## CR-052 (2026-11-20): declare D-026, hourly decisions with staggered positions
+
+- The D-025 design at every H1 close, with features rebuilt for all hours
+  (they must match the D-019 cache exactly at 4-hourly times) and the
+  gate retrained on the hourly rows.
+- Tested portfolio: staggered 1/H-R slices per hour, no netting (pair
+  exposure ≤ 1 R). Reported: one-per-pair hourly.
+- Criteria as D-025 (C1–C5), on R-equivalent counts. Counts 2 trials.
+  The study is in `s05d`.
+
+## CR-053 (2026-11-20): record the D-026 development result
+
+- The hourly rebuild matches the cache and labels exactly at 4-hourly
+  times. ρ is 0.071 (H8) and 0.063 (H12).
+- Staggered Sharpe is +0.28 / +0.34, below D-025's +0.44 / +0.50; C1 and
+  C3 fail. Breadth is rejected.
+- Post hoc: entries from 23 to 07 UTC are positive at every hour, and
+  from 09 to 12 UTC strongly negative, for both arms. This is the
+  leading hypothesis; the 2020+ window is unused for it.
+- Added `s05d_hourly_breadth.py`.
+
+## CR-054 (2026-11-20): declare D-027, the Asian-session hypothesis
+
+- Sessions fixed: Asian entries 23–07 UTC, London morning 09–12 UTC.
+- Freeze, on development data only, one of 4 candidates ({H8, H12} ×
+  {4-hourly one-per-pair, hourly staggered}) by the highest Sharpe CI
+  lower bound.
+- One validation run on 2020 to TEST_START: V1 Sharpe and per-trade
+  > 0, V2 Asian − London per-trade > 0 with its CI above 0, V3 years
+  and pairs. A pass goes to the DSR check, then a separately declared
+  test-set run. Counts 4 trials. The study is in `s05e`.
+
+## CR-055 (2026-11-20): record the D-027 result
+
+- Frozen G4_H12 (development Sharpe +1.06, in-sample) fails validation:
+  Sharpe −0.06, per trade −0.007, Asian − London +0.124 with a CI
+  that includes 0, 2 of 5 years positive. V1, V2 and V3 fail; not
+  promoted.
+- Non-frozen candidates, reported only: Sharpe −0.02 to +0.36; the
+  contrast has a positive sign in all, but no CI excludes 0.
+- The 2020+ window is now used for this family. Next: new data.
+- Added `s05e_session.py`.

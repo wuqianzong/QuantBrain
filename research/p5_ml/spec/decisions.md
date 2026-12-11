@@ -2036,3 +2036,1408 @@ changes that use only bid/ask OHLC do not close the gap: market
 entry is the best of the three. The next declaration must change the
 label horizon or the carrier together with execution, not features
 alone.
+
+## D-021 (declared 2026-11-19): selection policy on the cost-aware gate (s04h)
+
+**Question:** does the D-020 E1 gate, which ranks at headroom 0.97,
+already make money if it trades only its strongest picks?
+
+**Why it could work.** ρ averages over every candidate, but profit
+depends only on the trades taken. E1's out-of-fold quintiles rise
+steadily (−0.278, −0.194, −0.147, −0.098, −0.027 R). If that slope
+continues into the top tail, a narrower selection clears the cost.
+**What would falsify it:** the tail flattens or reverses (the top
+quintile's mean is carried by its lower part), or the profit sits in
+a few pairs or in one half of the period.
+
+**Fixed (from D-020 E1):** base + F3 features; G (D-010 parameters);
+the target is the gross mid-to-mid R, clipped at ±5; score =
+prediction − entry half-spread at t − exit half-spread forecast
+(training median by pair × exit hour); market execution; the T0
+carrier, both sides, 24 trading hours; 15 pairs; D-018 folds, purge
+and embargo, scored rows. The label is net R.
+
+**One deviation from "no refit".** D-020 saved only out-of-fold
+scores, not each fold's training-score distribution, and the
+thresholds below need it. E1 is therefore refit with identical
+settings and seed. The refit must reproduce the saved out-of-fold
+scores (max difference < 1e-9); if it does not, the run stops.
+
+**Policies (5 tested; Bonferroni over 5, so 99% two-sided CIs):**
+
+| ID | Trade a candidate if its score is … |
+|---|---|
+| P20 | ≥ the 80th percentile of that fold's training scores (the D-020 rule) |
+| P10 | ≥ the 90th percentile |
+| P05 | ≥ the 95th percentile |
+| P02 | ≥ the 98th percentile |
+| PZ | > 0 (predicted net R positive) |
+
+If both sides of one decision qualify, only the higher score is kept.
+
+**Pass criteria (per policy):**
+- **C1** the selected mean net R is > 0 and its 99% month-block
+  bootstrap CI is above 0;
+- **C2** it is above the 95th percentile of a 20-run shuffled-target
+  null under the same policy (the cost subtraction is kept in the
+  null, so the gate must beat cost-only selection);
+- **C3** the selected mean is > 0 in both halves of the scored months,
+  and in at least two-thirds of the pairs with ≥ 50 selected trades;
+- **C4** a positive control planted at ρ_req is detected under the
+  policy (the planted model's selected mean CI is above the unplanted
+  one's mean);
+- **C5 (usable)** ≥ 250 selected trades per scored year on average,
+  and ≥ 300 in each half.
+
+If several policies pass, the one with the highest lower CI bound on
+the selected mean goes forward; ties go to the wider policy (more
+trades).
+
+**Reported, not tested:**
+- the same five policies on E0 (D-019 F3, market score) and on E1
+  without F3, to show how much depends on the cost-aware score and on
+  F3;
+- for each policy: mean R by year, by pair, by entry hour and by side;
+  the share of trades in the best pair and the best year; the maximum
+  number of positions open at the same time per pair (24 h holds,
+  decisions every 4 h);
+- the tail shape: the mean net R in score-percentile bins 80–90,
+  90–95, 95–98 and 98–100, out of fold.
+
+**Known risks:**
+- E1 and F3 were each chosen on these rows, and this is a further look
+  at them. The Bonferroni correction covers the five policies only.
+  The untouched test set (from TEST_START) remains the confirmation,
+  and a passing policy is frozen before Step 2 (D-022) is run.
+- Narrower policies have fewer trades and are noisier. C5 and the
+  by-pair and by-year checks guard against a result that comes from
+  a few lucky months.
+- Overlapping 24 h positions within a pair are not independent. The
+  month-block bootstrap accounts for this; trade counts overstate the
+  effective sample size.
+
+**Consequence.** If a policy passes, it is frozen and carried into
+D-022 (model capacity), which must beat it under the same policy. If
+none passes, D-022 still runs (the plan's Step 2), using the tail
+shape to choose its selection rate.
+
+### D-021 result (run 2026-11-19, `python -m research.p5_ml.s04h_selection`)
+
+**No policy passes; nothing is frozen.** No policy's 99% CI is above
+0 (C1), and every policy loses in the second half (C3). As declared,
+the null and the positive control are not run. The E1 and E1b refits
+reproduce the D-020 scores exactly (max difference 0). Evidence:
+`artifacts/p5_ml/s04h_selection/evaluate.json` and `verdict.json`.
+
+| Policy (E1) | Trades/yr | Mean net R (99% CI) | Halves | Pairs > 0 (of ≥ 50 trades) |
+|---|---|---|---|---|
+| P20 | 7,338 | −0.024 (−0.101, +0.053) | +0.020 / −0.070 | 5/15 |
+| P10 | 3,736 | +0.011 (−0.086, +0.103) | +0.072 / −0.052 | 8/15 |
+| P05 | 1,891 | −0.007 (−0.125, +0.118) | +0.070 / −0.085 | 7/15 |
+| P02 | 754 | +0.077 (−0.097, +0.261) | +0.178 / −0.027 | 10/15 |
+| PZ | 4,378 | +0.004 (−0.084, +0.090) | +0.045 / −0.078 | 6/15 |
+
+- **The tail is not monotone.** Out-of-fold mean net R by training
+  percentile: 80–90 −0.061, 90–95 +0.029, 95–98 −0.061, 98–100
+  +0.077. The steady slope seen across quintiles does not continue
+  into the top 20%, so a narrower selection does not reliably add.
+- **The profit is time-concentrated.**
+  - P02 by year: +0.31, +0.52 and +0.75 in 2012–14; −0.40 in 2011,
+    −0.42 in 2015 and −0.89 in 2024.
+  - From 2020 onward it is near zero: +0.04, +0.06, +0.02, −0.00.
+  - P10 swings by ±0.2–0.4 a year.
+  - The halves split agrees: every policy is positive in the first
+    half and negative in the second.
+- **Comparisons (reported):**
+  - E0 (market score): P02 +0.055; E1 without F3: P02 +0.040.
+  - The ordering E1 > E0 > E1b holds in the top bucket, but every CI
+    spans 0 widely.
+- **Entry hour again (post hoc).** P10 at 0/4 UTC is +0.16 / +0.14,
+  and P02 +0.39 / +0.31; 12–20 UTC is negative. This repeats D-020's
+  pattern on the same rows and model, so it is not independent
+  evidence, and D-020 showed it decays after 2015.
+- Each pair holds at most 7 positions at once (24 h holds, decisions
+  every 4 h).
+
+**Consequence (declared):** nothing is frozen; D-022 (model capacity)
+runs next. The tail shape gives no reason to prefer a narrow rate, so
+D-022 is judged on ρ/headroom and under P10, the widest policy with a
+positive point estimate. The repeated finding is decay over time, not
+a lack of ranking: the gate selects well up to about 2016 and not
+after. D-022 should therefore report its results by period, and
+recency weighting or a rolling (not expanding) training window becomes
+a candidate lever.
+
+## D-022 (declared 2026-11-19, revised before running): regime choice at entry, path-dependent exit (s04i)
+
+**Revision note.** The first D-022 text (CR-038) was reviewed against
+practitioner standards before any code or outcome existed and is
+replaced by this one. The changes and their reasons are listed in
+CR-039. Nothing was run under the first text.
+
+**Question:** with information at entry fixed (baseline 36 + F3), does
+a gate that chooses between a trend trade and a mean-reversion trade,
+each with its own path-dependent exit, make money **as a portfolio,
+after all costs including financing**, and does it beat simple rules
+that need no ML?
+
+**Mechanism and falsification.**
+- Under a random walk every exit rule averages −cost (optional
+  stopping): an exit changes the payoff's shape, not its mean. An exit
+  adds value only if the path after entry has structure it can use
+  (trend continuation for a trailing stop, reversion for a target at
+  the mean). F3 measures exactly this regime, and it was the only
+  family that added information.
+- **Falsified if:** real options look like the bar-flip surrogate; *or*
+  the gate does not beat the shuffled null; *or* it does not beat the
+  rule baselines B1/B2, in which case any edge belongs to the rules,
+  not to ML.
+
+**Fixed:** the T0 carrier (every 4th H1 close), 15 pairs, 2007 to
+TEST_START; D-018 cleaning, folds, purge (by actual exit time), 72 h
+embargo and scored rows; G (D-010 parameters); base + F3 features with
+the both-side design. Entry is a market order at the M15 open at t.
+ATR = H1 ATR(14) at t, which also scales R.
+
+### Costs (all charged)
+
+- **Spread:** the real bid/ask on every fill.
+- **Stop slippage:** stops are market orders. A stop fill is worsened by
+  half the spread at that bar, on top of the gap rule below.
+- **Financing (new; it was missing):** an adverse 2% a year on notional
+  for every open side at each 21:00 UTC rollover crossed, three times
+  on Wednesdays. This is the repo's profile-7 convention: no carry
+  income is assumed, which is conservative. At typical ATR, this is
+  about **0.05 R per night**, so a 5-day trend trade pays about 0.35 R,
+  more than twice the spread cost. Ignoring it would have flattered the
+  trend family.
+
+### Exit policies
+
+Simulated on M15 bid/ask bars, starting with the entry bar.
+
+| | Trend (TF) | Mean reversion (MR) |
+|---|---|---|
+| Initial stop | 2 ATR | 2 ATR |
+| Trailing stop | 3 ATR from the best bid high (buy) / ask low (sell) since entry, updated at each bar close and applied from the next bar; it only tightens | none |
+| Target | none | H1 SMA20 at t, fixed at entry |
+| Time limit | 120 trading hours (480 bars) | 24 trading hours (96 bars) |
+| Available | always | only if the target is ≥ 0.5 ATR away in the trade's favour |
+
+**Fill rules:**
+- a stop triggers on the bid low (buy) or ask high (sell) and fills at
+  the stop, or at the bar's open if the bar gaps through it, minus the
+  slippage above;
+- a target fills at the target price;
+- if a stop and a target are both reachable in one bar, the stop is
+  assumed; in the entry bar, only the stop is checked;
+- at the time limit, the trade exits at the bar's close;
+- a trade whose path has a data hole (span > limit + 100 clock hours)
+  or runs past TEST_START is dropped.
+
+**Robustness neighbours (no tuning).** The central parameters above are
+the decision point. Eight one-at-a-time neighbours are also run:
+- TF trail 2 or 4 ATR; TF limit 72 or 240 trading hours;
+- MR stop 1.5 or 3 ATR; MR limit 12 or 48 trading hours.
+
+They are never used to pick parameters, only to test that the result is
+a plateau and not a point (criterion C6).
+
+### Stage 0: simulator and structure check (run first)
+
+- **Surrogate prices:** flip each M15 bar's mid move about its open
+  with probability ½, mirroring high and low. This keeps bar size and
+  volatility clustering and destroys direction persistence. Real
+  half-spreads are added back.
+- **Simulator check:** on the surrogate, with spread only (financing is
+  a known deterministic charge), each option's mean must be within
+  ±0.01 R of minus its mean spread cost. Otherwise the study stops for
+  a fix.
+- **Structure check (reported):** each option's real mean minus its
+  surrogate mean, overall and by F3 regime quintile (efficiency
+  ratio). This shows directly whether real prices trend or revert more
+  than chance, before any ML.
+
+### Stage 1: gates and baselines
+
+- **Gate (pooled).** One model on all options (family × side) of all
+  candidates, with the family as a feature. The target is the option's
+  net R, clipped at ±10. Pooling puts the four options on one
+  calibrated scale. Taking the maximum of four separately trained
+  noisy predictions would add a winner's-curse bias. The gate takes the
+  highest-scoring available option.
+- **Training window (2 schemes; D-021 found decay after about
+  2016):**
+  - **W0:** expanding, unweighted (as before);
+  - **W3:** expanding with exponential recency weights, half-life 3
+    years.
+- **Policy:** trade the best option if its score is > 0.
+- **Portfolio rule:**
+  - at most one open position per pair (a new signal while a position
+    is open is ignored);
+  - equal risk per trade in ATR terms;
+  - P&L is marked to market at each 21:00 UTC close, in R summed across
+    pairs.
+- **Rule baselines (no ML), same exits, costs and portfolio rule:**
+  - **B1 time-series momentum:** at each T0, TF in the direction of the
+    sign of the 20-day return;
+  - **B2 rule regime:** if er72 is in its pair's training-window top
+    tercile, TF as in B1; if it is in the bottom tercile and MR is
+    available, MR toward the mean; otherwise no trade.
+- **Tested arms:** the gate under W0 and W3 (Bonferroni over 2).
+
+### Pass criteria (per arm)
+
+- **C1** daily portfolio net Sharpe > 0, with its month-block CI (97.5%)
+  above 0;
+- **C2** the selected per-trade mean is above the 95th percentile of a
+  20-run shuffled-target null under the same policy and portfolio rule;
+- **C3** Sharpe > 0 in both halves, and the per-trade mean > 0 in at
+  least two-thirds of the pairs with ≥ 50 trades;
+- **C4** a positive control planted at ρ_req (one signal, signed by d,
+  added to every option's label) is detected;
+- **C5** ≥ 250 trades a year on average, and ≥ 300 in each half;
+- **C6** (plateau) the gate's Sharpe stays > 0 in at least 6 of the 8
+  neighbour configurations;
+- **C7** (ML adds) the gate's daily Sharpe exceeds the better of B1 and
+  B2, with a paired month-block CI of the Sharpe difference above 0.
+
+If both arms pass, the one with the higher lower CI bound on Sharpe
+goes forward.
+
+**Promotion to the test set additionally requires** a Deflated Sharpe
+Ratio ≥ 0.95, computed with N = 50 effective trials. That is a
+conservative clustering of D-016 to D-022; N = 250 is also reported. A
+pass on C1–C7 without this means "continue development", not "test".
+
+### Reported, not tested
+
+- The selected TF/MR mix, by year and by pair.
+- Results by year, pair, entry hour and side.
+- Cost breakdown per trade: spread, slippage, financing.
+- B1 and B2 on their own: Sharpe, by year, and robustness neighbours.
+- Net currency exposure (for example the USD share of open risk) and
+  the effective number of independent bets. The 15 pairs share 8
+  currencies, so they are not 15 bets.
+- Probability of backtest overfitting (CSCV over the 9 configurations ×
+  2 windows) as a diagnostic.
+
+### Known risks
+
+- M15 bars hide intrabar order; the stop-first rule is conservative.
+- The financing assumption is a stress, not history. Real
+  rate-differential carry could help or hurt TF trades; historical
+  policy rates are a candidate new data source (carry), to be declared
+  separately.
+- These development rows have been read many times; the DSR rule and
+  the untouched test set are the guards.
+- Spreads widen at the 21:00 UTC rollover, so stops can be hit by the
+  wider quote. This is real and is kept (bid/ask bars).
+
+**Consequence.**
+- **If an arm passes C1–C7:** a learned exit (hold or close at each bar,
+  using information from inside the trade), then s05/s06. Promote to
+  the test set only once DSR ≥ 0.95.
+- **If B1 or B2 passes C1, C3 and C5 but the gate fails C7:** the edge
+  is in the rule, and the ML gate is not justified at this stage. The
+  next declaration develops the rule strategy and asks what ML adds to
+  it.
+- **If nothing has positive Sharpe but stage 0 shows real structure:**
+  the next declaration targets the exit.
+- **If there is no structure either:** regime choice with these exits is
+  rejected.
+
+### D-022 stage 0 result (run 2026-11-19, `python -m research.p5_ml.s04i_regime_exit stage0`)
+
+**Stage 0 stops the study before stage 1, for two reasons.** No gate
+was fitted and no gate outcome was read. Evidence:
+`artifacts/p5_ml/s04i_regime_exit/stage0.json` and `stage0.log`.
+
+| Option (scored rows) | n | Net, spread + slippage | Real − surrogate | Spread + slip | Financing | Net, all costs | Win | Hold | sd | Exits |
+|---|---|---|---|---|---|---|---|---|---|---|
+| TF buy | 276,540 | −0.280 | +0.022 | 0.294 | 0.040 | **−0.319** | 30% | 27 h | 2.81 | 99% stop |
+| TF sell | 276,539 | −0.312 | −0.004 | 0.298 | 0.039 | **−0.351** | 30% | 27 h | 2.76 | 99% stop |
+| MR buy | 90,235 | −0.211 | +0.014 | 0.200 | 0.018 | **−0.229** | 55% | 12 h | 1.74 | 51% target, 42% stop |
+| MR sell | 104,103 | −0.233 | +0.004 | 0.211 | 0.018 | **−0.251** | 54% | 11 h | 1.76 | 50% target, 43% stop |
+
+1. **The simulator check formally fails, by a margin within noise.**
+   - The declared test needs each option's surrogate mean within ±0.01
+     R of minus its spread cost. TF buy is at +0.0106 (se 0.0053); the
+     others are +0.005, −0.006 and −0.006.
+   - The first run's +0.0125 came from attributing the exit spread at
+     the bar open for fills inside the bar. That was fixed: in-bar
+     fills now use the mean of the open and close half-spreads, gap
+     fills the open, time exits the close. The P&L was unchanged.
+   - A zero-spread surrogate (4 pairs, 2 seeds) gives TF gross
+     +0.0001 ± 0.008 and −0.003 ± 0.008, so the P&L mechanics are
+     unbiased. The residual is an approximation in the cost bookkeeping
+     (≤ 0.01 R).
+   - **Declaration flaw:** a ±0.01 band is only about 2 se wide here,
+     too tight for a pass/fail on this sample.
+2. **The trend exit is mis-scaled; this is the substantive finding.**
+   - The stops are in *H1* ATR. A 2 ATR stop with a 3 ATR trail is
+     smaller than a typical day's range, so 99% of TF trades are
+     stopped out within about 27 h and the 5-day limit almost never
+     binds.
+   - The "trend" option is really a one-day trailing-stop trade, not
+     the trend-following exit intended.
+   - Costs per trade are 0.33–0.34 R for TF and 0.22–0.23 R for MR,
+     against 0.15 R for the fixed 24 h exit: the stops add spread and
+     slippage without adding range.
+   - So ρ_req = cost/(1.4·sd) is about 0.087 for TF and 0.094 for MR,
+     roughly 3× the 0.029 hurdle of D-019/D-020, which no gate so far
+     has approached.
+3. **No unconditional structure at this scale.**
+   - Real minus surrogate gross is +0.022, −0.004, +0.014 and +0.004
+     R: real prices neither trend nor revert more than the bar-flip
+     surrogate.
+   - **By er72 quintile:** TF sell, real minus surrogate, is +0.028,
+     +0.039, +0.009, −0.081, −0.093. Selling in high-efficiency
+     markets loses about 0.09 R more than chance, which is consistent
+     with up-trends persisting there, but TF buy does not mirror it
+     (+0.018, −0.023, +0.019, +0.035, −0.032).
+   - MR is at or slightly below the surrogate in most quintiles (real
+     prices revert slightly less than chance at these distances).
+   - Every regime effect is ≤ 0.09 R, far below the 0.2–0.35 R cost.
+
+**Consequence.**
+- Stage 1 is not run under these parameters: at about 3× the earlier
+  hurdle it cannot pass, and running it would spend another look at the
+  data for nothing.
+- Fixing the scale means changing exit parameters after seeing stage 0
+  option outcomes (but no gate outcomes). That is a **deviation** and
+  needs its own declaration. The candidate: TF and MR stops, trails
+  and targets in D1 ATR (or the H1 ATR × √24 equivalent), so that the
+  stop is wide relative to the spread and the 5-day trend hold
+  actually happens.
+- The simulator tolerance becomes ±2 se (or ±0.01 R, whichever is
+  larger), and the zero-spread check is kept as a required test.
+
+## D-022a (declared 2026-11-19): deviation, exits rescaled to D1 ATR (s04i)
+
+**Why this is a deviation.** The D-022 stage 0 result showed the option
+outcomes (not any gate outcome) under H1-ATR exits. The change below
+is made after seeing them, so it is recorded as a deviation. It counts
+as a further trial in the DSR count (N = 50 already allows for it).
+
+**One change: the ATR unit.** Everything in D-022 that is measured in
+ATR now uses **D1 ATR(14)**, not H1 ATR(14):
+- the TF stop (2), trail (3) and the neighbours' trails (2, 4);
+- the MR stop (2, neighbours 1.5 and 3) and the MR availability
+  distance (target ≥ 0.5 ATR away);
+- R (outcomes, costs, ρ_req) and the financing charge per night.
+
+D1 bars come from M15 bid bars, on the same New York 17:00 day boundary
+as the H4 bars (`h4_key`). ATR uses the repo's `atr()` with period 14.
+At decision time t, the ATR is from the last day that closed at or
+before t, so no look-ahead. Nothing else changes: the H1 SMA20 MR
+target, the time limits (TF 120 h, MR 24 h), the fill rules, the costs
+and all of stage 1.
+
+**Why D1.** A 2× H1-ATR stop is smaller than a normal day's range, so
+the trend option was a one-day trade that stopped out 99% of the time
+and paid 0.33 R in costs. At about 4–5× the width, spread and slippage
+fall to a fraction of R, and a 5-day trend hold becomes possible. This
+is the scale the TF family was meant to have.
+
+**Stage 0 checks (revised):**
+- **Zero-spread check (required, new):** on surrogate prices with the
+  spread set to zero and no slippage (4 pairs EUR_USD, USD_JPY, GBP_USD
+  and AUD_USD; 2 seeds), each option's mean gross must be within
+  max(2 se, 0.01 R) of 0. This tests the P&L mechanics by themselves.
+- **Simulator check (tolerance revised):** each option's surrogate mean
+  must be within max(2 se, 0.01 R) of minus its spread cost. The old
+  ±0.01 band was about 2 se, which is too tight to decide on.
+- **Structure check:** unchanged (reported).
+
+**Go rule for stage 1 (new; D-022 had none).** Stage 1 runs only if
+both checks pass and at least one family (TF or MR, either side) has
+ρ_req = cost / (1.4·sd) ≤ 0.06, about twice the best gate ρ seen so
+far. Otherwise D-022 ends at stage 0 under this deviation too, and the
+result is recorded.
+
+### D-022a stage 0 result (run 2026-11-19, `python -m research.p5_ml.s04i_regime_exit stage0`)
+
+**As declared, stage 1 does not run: both checks fail for TF.** The
+diagnosis below shows the failure comes from a flaw in the checks, not
+in the simulator. No gate was fitted. Evidence:
+`artifacts/p5_ml/s04i_regime_exit/stage0.json`, `stage0_d1.log` and
+`diag_drift.py`. The H1 run is kept as `stage0_h1atr.json`.
+
+| Option (real, scored) | n | Net, spread + slip | Spread + slip | Financing | Net, all costs | Win | Hold | sd | ρ_req | Exits |
+|---|---|---|---|---|---|---|---|---|---|---|
+| TF buy | 274,758 | −0.039 | 0.033 | 0.047 | **−0.085** | 48% | 155 h | 1.40 | 0.041 | 82% time, 18% stop |
+| TF sell | 274,754 | −0.040 | 0.033 | 0.047 | **−0.087** | 49% | 155 h | 1.39 | 0.041 | 82% time, 18% stop |
+| MR buy | 13,351 | −0.043 | 0.028 | 0.009 | **−0.052** | 51% | 30 h | 0.68 | 0.038 | 69% time, 28% target |
+| MR sell | 14,848 | −0.039 | 0.028 | 0.009 | **−0.048** | 51% | 29 h | 0.66 | 0.041 | 70% time, 28% target |
+
+1. **The scale fix worked as intended.**
+   - TF trades now last about 6.5 days and mostly reach the time limit.
+   - Spread and slippage fell from 0.29 R to 0.033 R. Financing, at
+     0.047 R, is now the largest TF cost.
+   - ρ_req fell from about 0.09 to 0.038–0.041, which **meets the
+     go threshold (≤ 0.06)**. It is still above the best gate ρ seen
+     so far (about 0.028).
+   - MR is available on only about 5% of rows: the H1 SMA20 is rarely
+     0.5 D1 ATR away.
+2. **Both checks fail as declared, from path drift.**
+   - Zero-spread gross: TF buy +0.029 and TF sell −0.027 (per-trade se
+     0.004); MR +0.008 and +0.005 (pass).
+   - Simulator check: TF buy +0.018, TF sell −0.018 and MR buy −0.012
+     fail; MR sell passes.
+   - The TF failures are equal and opposite. That is the signature of a
+     drift in the surrogate path, not a bias in the simulator. Each
+     flipped path wanders, and a 6.5-day hold picks up that path's own
+     drift. Every trade on a path shares it, so the per-trade se
+     understates the uncertainty.
+   - **Diagnostic (8 zero-spread paths):** TF buy's mean per path
+     tracks the path's buy-and-hold drift over the same windows with
+     correlation 1.00. Across paths: +0.029 with path se 0.014, which
+     is noise. The buy/sell average, which cancels any drift, is
+     +0.001 ± 0.005. **The P&L mechanics are unbiased.**
+   - **Declaration flaw:** with multi-day holds, the checks need a
+     drift-neutral statistic (the buy/sell average) and a path-level se.
+     The 27 h holds of the first run hid this.
+3. **Still no structure, on drift-neutral (buy/sell average)
+   comparisons.**
+   - Real minus surrogate: TF −0.006 R, MR −0.011 R. Real prices trend
+     and revert slightly *less* than chance.
+   - TF by er72 quintile: −0.005, −0.007, −0.003, −0.005, −0.014. The
+     trend option is not better in high-efficiency regimes; the top
+     quintile is the worst.
+   - Unconditionally, both TF sides lose about the cost (−0.085 R).
+     Any profit would have to come entirely from the gate's
+     conditional information, at ρ ≥ 0.04.
+
+**Consequence.** Under the declared rule D-022 stops here. Running
+stage 1 needs a further deviation (D-022b) that replaces both checks
+with the drift-neutral version: buy/sell average, path-level se, and a
+tolerance of max(2 path se, 0.01 R). That replacement is justified by
+the diagnostic and uses no gate outcome. The honest prior for stage 1
+is weak: no unconditional structure, and ρ_req is about 1.4× the best
+ρ any gate has reached.
+
+## D-022b (declared 2026-11-20): drift-neutral stage 0 checks; stage 1 pinned (s04i)
+
+**Why.** The D-022a checks failed only because each surrogate path has
+its own drift, which a multi-day hold picks up and which every trade on
+that path shares (diagnostic: correlation 1.00 with path drift; the
+buy/sell average is +0.001 ± 0.005). No gate outcome has been seen.
+This entry also pins the stage 1 details that D-022 left open, before
+any gate is fitted.
+
+### Stage 0 checks (replace both D-022a checks)
+
+- **Statistic, per family (TF, MR):** for each surrogate path, the mean
+  of the buy option and the mean of the sell option, averaged. Any
+  drift enters buy and sell with opposite signs and cancels.
+- **se:** across paths (std / √paths), not across trades.
+- **Zero-spread check:** 8 paths (4 pairs × 2 seeds); |statistic| ≤
+  max(2 se, 0.01 R).
+- **Simulator check:** 15 paths (one per pair, seed 42); statistic of
+  (net + spread cost) within max(2 se, 0.01 R) of 0.
+- Stage 0 is rerun with these checks. It is deterministic, so the
+  option outcomes are unchanged. The go rule is unchanged: both checks
+  pass and ρ_req ≤ 0.06 for at least one family.
+
+### Stage 1, pinned
+
+- **Rows.** Each D-019 cache candidate (pair, t, d) contributes a TF row
+  and, if MR is available on that side, an MR row. Joined to the stage 0
+  labels on (pair, t). Features: baseline 36 + F3 (as D-019/D-021),
+  plus a family indicator (1 = TF). Target: option net R after all
+  costs (spread, slippage, financing), in D1 ATR, clipped at ±10.
+- **Walk-forward.** FOLDS as D-018 (yearly 2010–2023, then 2024-01 to
+  TEST_START). Training rows exit (actual option exit) ≤ fold start −
+  72 h. G = D-010 parameters. W3: sample weight 0.5^(age / 3 years),
+  where age = fold start − t.
+- **Gate.** For each decision, the available option with the highest
+  score; trade if the score is > 0.
+- **Portfolio.** Per pair, in time order, a signal is taken only if no
+  position from that pair is still open (its exit time is after t).
+  Every trade risks 1 R (D1 ATR). Marked to market on mid closes at
+  the last M15 bar at or before 21:00 UTC each weekday. The exit day
+  carries the remainder, so a trade's daily marks sum exactly to its
+  net R after all costs. Daily portfolio P&L = sum over pairs. Days
+  span 2010-01-01 to TEST_START, using only scored rows' trades.
+  Sharpe is annualised with √260.
+- **Baselines (same portfolio rule, exits and costs):**
+  - B1: TF on the side where d1_ret20 (the 20-day return, signed by d)
+    is > 0;
+  - B2: er72 tercile edges from the pair's training rows for that fold
+    (t < fold start). Top tercile → TF as B1. Bottom tercile → MR on
+    the side where MR is available (at most one side qualifies).
+    Otherwise no trade.
+- **Criteria (Bonferroni over 2 arms; "CI" = month-block bootstrap,
+  2,000 draws, two-sided 97.5%):**
+  - **C1** daily Sharpe > 0, and its CI lower bound > 0;
+  - **C2** per-trade mean of the trades taken > the 95th percentile of
+    20 shuffled-target refits under the same gate and portfolio rule;
+  - **C3** daily Sharpe > 0 in both halves (split at the median scored
+    month), and per-trade mean > 0 in ≥ 2/3 of the pairs with ≥ 50
+    trades taken;
+  - **C4** positive control: a planted signal s·d (s ~ N(0, 1) per
+    decision, also added as a feature) is added to every option's
+    label with λ set so that its Spearman ρ with the label on scored
+    rows equals the pooled ρ_req. It is detected if the per-trade
+    mean's 95% CI lower bound exceeds the unplanted per-trade mean;
+  - **C5** trades taken ≥ 250 a year and ≥ 300 in each half;
+  - **C6** Sharpe > 0 in ≥ 6 of the 8 neighbour label sets (arm refitted
+    on each);
+  - **C7** paired CI of Sharpe(gate) − Sharpe(the baseline with the
+    higher point Sharpe), lower bound > 0.
+- **Order (no effect on the verdict).** All criteria are required, so
+  C1, C3, C5 and C7 are computed first from the main fits. The null,
+  the control and the neighbour refits run only for an arm that passes
+  those four. DSR (N = 50 and 250) and CSCV PBO are computed only for
+  an arm that passes C1–C7.
+- **Reported:** per-trade mean and its 95% CI, the TF/MR mix and side by
+  year and pair, cost breakdown, B1 and B2 on their own, ρ of the score
+  with the label by family, and results by period (2010–14, 2015–19,
+  2020–24).
+
+### D-022b stage 0 rerun (run 2026-11-20)
+
+Both drift-neutral checks pass, and the option outcomes are unchanged
+(deterministic rerun).
+- Zero-spread: TF +0.0012 (path se 0.0048), MR +0.0064 (0.0084).
+- Simulator: TF −0.0004 (0.0025), MR −0.0021 (0.0049).
+- Go rule met: the checks pass and ρ_req ≈ 0.04 ≤ 0.06.
+
+Evidence: `artifacts/p5_ml/s04i_regime_exit/stage0.json` and
+`stage0_d022b.log`; the D-022a run is kept as `stage0_d022a.json`.
+
+### D-022 stage 1 result (run 2026-11-20, `python -m research.p5_ml.s04i_stage1`)
+
+**Both arms fail; D-022 ends.** As declared, the null, the positive
+control and the neighbour refits are not run. Evidence:
+`artifacts/p5_ml/s04i_regime_exit/stage1/evaluate.json`,
+`verdict.json` and `daily_*.csv`.
+
+| Strategy | Trades/yr | Daily Sharpe (97.5% CI) | Halves | Per-trade net R (95% CI) | Pairs > 0 | ρ (TF / MR) |
+|---|---|---|---|---|---|---|
+| Gate W0 | 428 | −0.80 (−1.46, −0.14) | −0.71 / −0.95 | −0.064 (−0.108, −0.023) | 1/15 | −0.003 / +0.022 |
+| Gate W3 | 490 | −1.14 (−1.66, −0.61) | −1.04 / −1.27 | −0.085 (−0.119, −0.049) | 2/15 | −0.003 / +0.025 |
+| B1 momentum | 689 | −1.07 (−1.63, −0.49) | −0.73 / −1.41 | −0.092 (−0.134, −0.053) | 0/15 | — |
+| B2 er72 rule | 630 | −1.00 (−1.57, −0.43) | −0.72 / −1.29 | −0.079 (−0.115, −0.044) | 0/15 | — |
+
+- **Criteria:** C1, C3 and C7 fail for both arms; C5 passes. W0 −
+  B2 Sharpe is +0.20 (paired CI −0.51, +0.92). W3 − B2 is −0.14.
+- **The gate has no information at this horizon.** Out-of-fold ρ on
+  the trend options is −0.003 (ρ_req 0.044). On reversion it is +0.02
+  to +0.025 (ρ_req 0.054). The 24 h features (baseline + F3) that ranked
+  1-day outcomes at ρ ≈ 0.03 do not rank 6.5-day trend outcomes at all.
+- **Every strategy loses about its cost.** Per-trade means of −0.06 to
+  −0.09 R match the 0.07–0.08 R of spread, slippage and financing. The
+  gate loses less than the rules only because it trades less and
+  takes more reversion trades.
+- **Recency weighting (W3) is worse than W0.** It does not repair the
+  decay found in D-021.
+- **By period (W0 Sharpe):** −0.75 (2010–14), −0.44 (2015–19), −1.28
+  (2020–24). No period is positive.
+- **Portfolio bookkeeping verified:** for every strategy, the daily
+  marks sum to the per-trade total (e.g. W0 −394.6 against −394.4).
+
+**Consequence (as D-022 declared: no positive Sharpe and no
+structure).** Regime choice with these exits is rejected on these
+features. Across D-016 to D-022, the evidence points the same way.
+OHLC-derived features at H1/H4 carry a little 1-day ranking
+information (ρ ≈ 0.03). That is about one tenth of what the costs need
+at 1 day, and it vanishes at multi-day horizons. More exit engineering
+on the same inputs is unlikely to help. The next step should change
+the inputs, for example the less-used data in the edge plan (carry /
+rate differentials, positioning, or the semantic sources), and not the
+exit.
+
+## D-023 (declared 2026-11-20): hold while the 1-day signal persists, checked daily (s05a)
+
+**Question.** With the D-020 E1 gate as the entry, does re-checking its
+1-day forecast once a day, and holding while it still favours the
+trade, beat closing after 24 h, as a portfolio and after all costs?
+
+**Mechanism and falsification.**
+- Closing every 24 h pays a full round-trip spread (about 0.15 H1-ATR
+  R) for each day of forecast edge. If the gate still favours the same
+  side the next day, holding earns that day's edge for only a night's
+  financing (about 0.05 R under the 2% stress), with no new spread.
+- The exit uses information gathered along the trade (the fresh
+  forecast at each check), not price stops: D-022 stage 0 found no
+  path structure for price-based exits to use.
+- **Falsified if:** the forecast rarely persists (pre-check below); *or*
+  X1 does not beat X0 by a paired CI; *or* X1's Sharpe is not above 0.
+- **Expected weakness:** this lowers cost per unit of edge; it does not
+  add edge. The D-021 decay after about 2016 should show up by period.
+
+**Fixed (nothing refitted).**
+- E1 out-of-fold scores, per-fold training percentiles and folds,
+  exactly as saved by D-021 (`s04h_selection/score_E1.npz`).
+- The 15 pairs, scored rows and TEST_START.
+- R = H1 ATR(14) at entry (the E1 label unit).
+- **Gross forecast** = E1 score + its E1 cost offset (entry half-spread
+  + training-median exit half-spread), rebuilt per fold from training
+  rows only, as in D-020.
+
+### Rules
+
+- **Entry (all arms):** at a 4-hourly decision, a side whose E1 score ≥
+  its fold's training 90th percentile (the D-021 P10 rule, higher score
+  if both sides qualify). Market order at the M15 open, at the ask for
+  a buy and the bid for a sell. One open position per pair: a signal
+  while a position is open is ignored, except as the exit rule below
+  allows.
+- **X0 (reference):** close at the M15 open 24 h after entry.
+- **X1 (tested): daily check.** At entry + 24 h, + 48 h and so on (the
+  first decision time at or after each, so weekends roll to Monday):
+  - **hold** if the held side's gross forecast > the financing charge
+    for the next 24 h (1 night, or 3 if a Wednesday 21:00 UTC rollover
+    falls in it), and the opposite side does not meet the entry rule;
+  - otherwise **close** at that decision's M15 open. If the opposite
+    side met the entry rule, it may be entered at the same time.
+- **Limits (X0 and X1):**
+  - maximum hold 10 days (close at the first check at or after entry
+    + 240 h);
+  - a disaster stop at 3 D1 ATR (D-022a definition), triggered on the
+    M15 bid/ask with the D-022 fill rules and half-spread slippage. It
+    is not a trading stop and should rarely fire.
+- **Costs:** real bid/ask on every fill, stop slippage, and financing
+  at an adverse 2% a year on notional at each 21:00 UTC rollover
+  (Wednesday ×3), as D-022.
+
+### Pre-check (target-free; run first)
+
+From the scores alone, with no P&L, simulate X1's entries and exits
+and report the hold-length distribution and the number of round trips
+saved against X0. **If X1's mean hold is under 36 h, stop:** there is
+too little turnover to save.
+
+### Portfolio and tests
+
+- **Portfolio:** as D-022b (every trade risks 1 R, daily marks on mid
+  closes at 21:00 UTC that sum to each trade's net R, √260
+  annualisation, 2010-01-01 to TEST_START, scored rows only).
+- **Tested arm:** X1 only. CIs are month-block bootstrap, 2,000
+  draws, 95% two-sided.
+- **Criteria:**
+  - **C1** X1 daily Sharpe > 0, CI lower bound > 0;
+  - **C2** X1 − X0 Sharpe, paired CI lower bound > 0;
+  - **C3** X1 Sharpe > 0 in both halves (median scored month), and
+    per-trade mean > 0 in ≥ 2/3 of pairs with ≥ 50 trades;
+  - **C4** X1 per-trade mean > the 95th percentile of 20 shuffled-target
+    E1 refits run through the same entry, X1 exit and portfolio;
+  - **C5** ≥ 100 trades a year and ≥ 300 in each half;
+  - **C6** both neighbours have Sharpe > 0:
+    - **N1:** the check every 4 h instead of daily (same hold rule);
+    - **N2:** a stricter hold, gross forecast ≥ the fold's training
+      median gross forecast, as well as above financing.
+- **Order (no effect on the verdict):** C1, C2, C3 and C5 first. C4
+  (refits) and C6 run only if those pass.
+- **No new positive control.** The gate and its scores are unchanged
+  from D-020, where detectability was established; the exit rule
+  adds no fitted parameters.
+- **Promotion to the test set** additionally needs DSR ≥ 0.95 at
+  N = 50 (N = 250 also reported).
+
+### Reported, not tested
+
+- Hold-length distribution; exit reasons (signal, opposite signal, max
+  hold, disaster stop).
+- Cost per trade and per day held: spread, slippage, financing.
+- By period (2010–14, 2015–19, 2020–24), year, pair and side.
+- X0 against the D-021 P10 per-trade mean (a reconciliation; they
+  differ only by the portfolio rule and financing).
+
+**Consequence.**
+- **If X1 passes:** a learned exit next (trade-so-far features), then
+  s05/s06.
+- **If X1 beats X0 (C2) but C1 fails:** the turnover lever works but
+  the edge is too small; the next step targets edge (new data).
+- **If the pre-check stops it or C2 fails:** the 1-day forecast does not
+  persist enough for hold-or-close to matter.
+
+### D-023 pre-check result (run 2026-11-20, `python -m research.p5_ml.s05a_signal_hold precheck`)
+
+**Passes; the study continues.** X1's mean hold is 55 h, against the
+36 h stop line. This was computed from decision times and scores only;
+no P&L was read. Evidence: `artifacts/p5_ml/s05a_signal_hold/precheck.json`.
+
+| Rule | Trades/yr | Mean hold | Median | 90th pct | Days in market | Days per round trip | Exit reasons |
+|---|---|---|---|---|---|---|---|
+| X0 (24 h) | 1,457 | 31 h | 24 h | 56 h | 27,181 | 1.30 | time |
+| **X1 (daily check)** | 1,000 | **55 h** | 24 h | 120 h | 32,831 | **2.29** | signal 84%, opposite 16%, max 0.5% |
+| N1 (4 h check) | 1,560 | 22 h | 12 h | 56 h | 20,632 | 0.92 | signal 91%, opposite 9% |
+| N2 (stricter hold) | 1,052 | 51 h | 24 h | 100 h | 32,131 | 2.13 | signal 85%, opposite 15% |
+
+- **Turnover falls.** X1 makes 31% fewer round trips than X0 while
+  spending 21% more days in the market. Spread paid per day held falls
+  by about 43% (1.30 → 2.29 days per round trip).
+- Half of X1 trades still close at the first check, and 26% are held 3
+  days or more. The hold is stable by period: 60 h, 52 h and 51 h in
+  2010–14, 2015–19 and 2020–24.
+- **The 4 h check (N1) is worse than X0:** 22 h holds and more trades.
+  This confirms that checking more often than the forecast horizon
+  causes churn.
+- X0's mean hold is 31 h, not 24 h, because weekend checks roll to
+  Monday.
+- **Inputs:** gross forecast = score + E1 cost offset (median offset
+  0.123 R); next-24 h financing median 0.042 R.
+- **Implementation note (N2).** The fold's *training* median gross
+  forecast would need in-sample predictions, which D-021 did not save.
+  The pre-check uses the median of earlier folds' out-of-fold gross
+  forecasts. For 2010 there are none, so N2 never holds in 2010.
+  Before N2 is used for C6, this must be resolved by a declared choice:
+  either refit E1 to save training predictions (identical model,
+  seed 42), or accept the earlier-fold median.
+
+**Next (as declared):** the P&L stage. Simulate X0 and X1 on M15
+bid/ask with the disaster stop and full costs, then the portfolio and
+C1, C2, C3 and C5.
+
+### D-023 P&L result (run 2026-11-20, `python -m research.p5_ml.s05a_signal_hold pnl`)
+
+**X1 fails C1, C2 and C3 (C5 passes); D-023 ends.** As declared, C4
+(the refits) and C6 (the neighbours) are not run. Evidence:
+`artifacts/p5_ml/s05a_signal_hold/pnl.json`, `trades_X*.pkl` and
+`daily_X*.csv`.
+
+| Rule | Trades/yr | Daily Sharpe (95% CI) | Halves | Per-trade net R (95% CI) | Before financing | Financing | Nights | Pairs > 0 |
+|---|---|---|---|---|---|---|---|---|
+| X0 (24 h) | 1,451 | −0.12 (−0.70, +0.44) | +0.45 / −0.76 | −0.015 (−0.078, +0.053) | +0.036 | 0.050 | 1.43 | 5/15 |
+| X1 (daily check) | 1,003 | −0.10 (−0.63, +0.47) | +0.32 / −0.57 | −0.018 (−0.122, +0.076) | **+0.062** | **0.080** | 2.29 | 7/15 |
+
+- **X1 − X0 Sharpe:** +0.027 (paired CI −0.221, +0.265). C2 fails.
+- **The hold worked on spread and was cancelled by financing.**
+  - Per trade before financing, X1 makes +0.062 R against X0's +0.036
+    (+0.026). The extra 0.86 nights cost +0.030 R of financing under
+    the adverse 2% stress.
+  - Spread is paid 31% less often, but the stressed financing (about
+    0.035 R a night in H1 R) costs nearly as much as the round-trip
+    spread saved.
+- **The decay is the same as D-021.** X1 per-trade and Sharpe by period:
+  +0.068 / +0.36 (2010–14), −0.043 / −0.20 (2015–19), −0.095 / −0.60
+  (2020–24). Before financing, 2020–24 is still about −0.02. The edge
+  itself is gone in recent years, and holding cannot bring it back.
+- **The sides are asymmetric.** Buys +0.033 R, sells −0.072 R per trade
+  (X1); X0 has the same sign pattern. Financing is charged equally to
+  both sides under the stress, so this is in the gross moves.
+- The disaster stop fired on 1% of X1 trades; max hold on 0.5%.
+- **Bookkeeping:** daily marks sum to the trade totals exactly (X1
+  −261.4 R both ways). X0's +0.036 before financing reconciles with
+  D-021 P10's +0.011 (no financing, no one-per-pair rule, different
+  trade set).
+
+**Consequence (as declared: C2 fails).**
+- Hold-or-close does not change the result under the stressed
+  financing. The more basic finding is that the E1 1-day edge is
+  positive only before about 2016, in every exit tried (D-021,
+  D-023). Exit design cannot fix an entry signal that has decayed.
+- **Financing is now material and is only a stress assumption.** An
+  adverse 2% on both sides overstates the cost for whichever side
+  earns positive carry. Historical policy-rate or broker financing
+  data would replace the stress with the real figure and could also
+  be a feature (carry). This is the same new-data step D-022
+  concluded with, now with a direct cost reason.
+
+## D-024 (declared 2026-11-20): exit research for the E1 entry; stage A, edge anatomy (s05b)
+
+**Question.** For the D-020 E1 entry (the P10 rule, scores unchanged),
+where in time is the edge earned, does it survive after 2016, and does
+the trade's own state predict its remaining move beyond the gate's
+current score? Stage A only diagnoses. It decides which exit stages
+are worth running.
+
+**Mechanism.** Holding a position is the same as re-entering it at
+zero entry cost. An exit can add value in only two ways:
+- (a) **cost asymmetry:** staying in is cheaper than entering;
+- (b) **trade-state information:** features anchored at the entry
+  price, such as unrealised P&L, MFE and MAE.
+
+If (b) adds nothing over the current score, price-path exit rules are
+disguised re-entry signals and are not worth building.
+
+**Windows (new).**
+- **Design window:** entries with t in 2010-01-01 to 2019-12-20, on
+  scored rows. Price paths are cut at 2020-01-01: no price on or after
+  it is used.
+- **Exit-validation window:** 2020-01-01 to TEST_START. It is not used
+  in stages A–C and is opened once, in stage D, for a single frozen
+  exit.
+
+**Fixed.**
+- E1 out-of-fold scores, fold training percentiles and the P10 entry
+  rule (D-021/D-023: score ≥ the fold's training 90th percentile; if
+  both sides qualify, the higher score).
+- R = H1 ATR(14) at entry. Moves use mid prices (gross) unless stated.
+- Net values use bid/ask fills at the M15 open and the 2% adverse
+  financing stress (D-022).
+- Horizons are in clock hours; the price at t + h is the open of the
+  first M15 bar at or after t + h. A value is dropped if that bar is
+  more than 72 h after t + h (a data hole).
+
+### A1: how fast the score's information fades
+
+- Spearman ρ(E1 score, d × mid move to t + h) for h = 1, 2, 4, 8, 12,
+  24, 48, 72, 120 and 240 h.
+- Computed on all scored candidates, with 95% month-block CIs, for
+  2010–2015 and 2016–2019 separately.
+- **Stop rule:** if every horizon in 2016–2019 has a CI that includes 0
+  and |ρ| < 0.01, the entry has no edge left for an exit to keep.
+  D-024 then stops, and the next step is refreshing the entry, not
+  the exit.
+
+### A2: the P10 edge curve
+
+For P10 entry signals (one per decision, no portfolio rule) at each h:
+- **gross edge:** the mean d × mid move minus a side-and-year
+  baseline. The baseline is the mean d × mid move of all scored
+  candidates on the same side in the same year, which removes drift;
+- **net:** the mean bid/ask P&L closing at t + h, after financing;
+- both with 95% month-block CIs, overall and for 2010–15 and 2016–19.
+
+**Go rule for stage B:** some h ≠ 24 h has a mean net at least 0.03 R
+above the mean net at 24 h.
+
+### A3: does trade state add information?
+
+- **States:** for each P10 entry, at the first decision time at or
+  after t + 4 h and t + 24 h.
+- **Target:** the d × mid move over the next 24 h from that state, in R.
+- **Models (D-010 GB parameters):**
+  - **S:** the held side's current E1 score and the opposite side's;
+  - **S+T:** the same plus trade state: unrealised mid P&L, MFE and
+    MAE since entry (all in R), and hours elapsed.
+- **Walk-forward:** yearly test folds 2011–2019 inside the design
+  window. Training states have their target window end ≤ the fold
+  start − 72 h.
+- **Result:** out-of-fold ρ for each model and the gain ρ(S+T) −
+  ρ(S), with a paired 95% month-block CI, for each state time.
+
+**Go rule for stage C:** the gain CI lower bound is > 0 at either state
+time.
+
+### A4: spread and rollover profile (reported)
+
+The median half-spread in R by UTC hour (M15 bars, design window, all
+pairs), with the rollover hour marked. It is used to place the
+before-rollover check time in stage B.
+
+**Consequence.**
+- Stage B (≤ 6 simple exits, compared per entry with X0 and with a
+  drift-matched surrogate) and stage C (a learned one-step
+  continuation exit) are declared separately, after stage A, and only
+  if their go rules pass.
+- Stage D (validation of one frozen exit on 2020 to TEST_START)
+  follows the stage that passes.
+- The DSR uses N = 100 effective trials from D-024 on.
+
+### D-024 stage A result (run 2026-11-20, `python -m research.p5_ml.s05b_exit_anatomy stageA`)
+
+**Neither go rule passes, so stages B and C are not declared. The stop
+rule does not fire either: the entry still has information after
+2016, but it lasts hours, not days.** Design window only (2010–2019).
+Evidence: `artifacts/p5_ml/s05b_exit_anatomy/stageA.json`,
+`stageA.log` and `states.pkl`.
+
+**A1: the score's information peaks at 8–12 h and is gone by 48 h.**
+
+| Horizon | 1 h | 4 h | 8 h | 12 h | 24 h | 48 h | 120 h |
+|---|---|---|---|---|---|---|---|
+| ρ 2010–15 | +0.015 | +0.022 | +0.032 | **+0.035** | +0.029 | +0.009 | +0.003 |
+| ρ 2016–19 | +0.008 | +0.018 | **+0.020** | +0.016 | +0.006 | +0.005 | +0.002 |
+
+- From 2016, the CIs are above 0 at 2–12 h. At 24 h the information
+  has largely faded (ρ +0.006, CI −0.010 to +0.021). The 24 h label the
+  gate was trained on is past the peak, and more so in recent years.
+
+**A2: the P10 edge curve.**
+
+| Horizon | 4 h | 8 h | 12 h | 24 h | 48 h | 120 h |
+|---|---|---|---|---|---|---|
+| Gross edge, all | +0.057 | +0.110 | +0.145 | +0.172 | +0.081 | +0.092 |
+| Net, all | −0.070 | −0.035 | **−0.018** | −0.035 | −0.216 | −0.372 |
+| Net, 2010–15 | −0.068 | −0.022 | +0.001 | +0.002 | −0.221 | −0.382 |
+| Net, 2016–19 | −0.079 | **−0.075** | −0.078 | −0.147 | −0.200 | −0.340 |
+
+- The best horizon other than 24 h is 12 h: −0.018 against −0.035, a
+  gain of 0.016 < 0.03. **Go B fails.**
+- **Costs:** a 1 h round trip nets −0.11 R, which is about the spread
+  cost of one round trip (about 0.13 R).
+- In 2016–19 a horizon of 8–12 h is about 0.07 R better than 24 h, but
+  still negative.
+- Holding past 24 h only adds cost: the gross edge stops growing, and
+  financing and spread drift accumulate.
+
+**A3: trade state adds no information.**
+- At t + 4 h: ρ(S) −0.009, ρ(S+T) −0.019, gain −0.010 (CI −0.025,
+  +0.005).
+- At t + 24 h: ρ(S) +0.011, ρ(S+T) +0.016, gain +0.005 (CI −0.011,
+  +0.020). **Go C fails.**
+- **Observed, not tested:** at t + 24 h, the next 24 h by
+  unrealised-P&L quintile is +0.047, +0.023, −0.105, −0.125 and −0.194
+  R. Trades already well in profit give some back, which is consistent
+  with the 24 h close being about right for winners. The rank
+  information is weak (the gain CI includes 0).
+- **Model note:** the raw held-side score has ρ +0.037 at t + 24 h, but
+  model S only +0.011. A GB fit on these ~3k-a-year state rows loses
+  some of the score's own information. A learned exit at this sample
+  size would also be noisy.
+
+**A4: half-spread by UTC hour (median, R).** The spread is lowest from
+13 to 19 UTC (0.051–0.054), higher in Asian hours from 0 to 6 UTC
+(0.066–0.073), and peaks at the 21 UTC rollover (0.113) and 22 UTC
+(0.101). A check just before rollover should be at 19–20 UTC, not
+20:45.
+
+**Consequence (as declared).**
+- D-024's exit stages B and C are not run. Neither a better fixed
+  horizon (≥ 0.03 R) nor trade-state information exists for this
+  entry in the design window.
+- **The substantive finding concerns the entry's horizon, not the
+  exit.** The E1 score's information peaks at 8–12 h and fades by
+  24 h, and more so after 2016. At its peak horizon the gross edge
+  (about +0.08 to +0.15 R) is still at or below the round-trip spread
+  (about 0.13 R) at the hours it trades.
+- So the remaining levers are:
+  - **(i)** a gate trained on the horizon where the information
+    actually is (an 8–12 h label);
+  - **(ii)** timing entries and exits in the cheap 13–19 UTC spread
+    window;
+  - **(iii)** new information.
+- These are entry-side changes. The exit-validation window (2020 to
+  TEST_START) remains unopened.
+
+## D-025 (declared 2026-11-20): cost-aware gate on the horizon where the information is (8 h / 12 h) (s05c)
+
+**Question.** D-024 A1 found that the E1 score's information peaks at
+8–12 h and has largely gone by 24 h, especially after 2016. Does a
+cost-aware gate trained and traded at 8 h or 12 h make money as a
+portfolio after all costs, including in 2016–2019?
+
+**Mechanism and falsification.**
+- A label longer than the information horizon adds noise (moves after
+  the edge has decayed) to both training and trading. A label at the
+  peak should raise ρ and the gross edge per unit of cost.
+- The cost-aware score (gross forecast minus the known entry spread and
+  the forecast exit spread by exit hour) selects cheap hours by
+  itself. D-024 A4 shows the hourly spread differs by up to 2×.
+- **Falsified if** neither arm has positive Sharpe with its CI above 0
+  in the design window, or if 2016–2019 is not positive.
+
+**Data-informed choices, counted.** The horizons come from D-024 A1 on
+the design window. D-025 counts as 2 trials toward the DSR (N = 100
+already allows for this).
+
+**Windows.**
+- **Development:** test folds 2010 to 2019, as in D-024.
+- **Validation:** the 2020 and 2024 folds, to TEST_START. They are not
+  fitted or scored during development and are opened once, for the
+  single frozen arm.
+- The 24 h gate's results for 2020+ were seen in D-021/D-023. The 8 h
+  and 12 h labels and their models for 2020+ have not been seen.
+
+### Labels
+
+- For each D-019 cache candidate (pair, t, d): entry at the M15 open at
+  t (ask for a buy, bid for a sell). Exit at the open of the first M15
+  bar at or after t + H (bid for a buy, ask for a sell), H = 8 or 12 h.
+- **Net R** = the bid/ask P&L / H1 ATR(14), minus financing (the 2%
+  adverse stress, for each 21:00 UTC rollover crossed, Wednesday ×3).
+  **Gross** = the mid-to-mid move in R.
+- A label is dropped if its exit bar is more than 72 h after t + H.
+- **Training target:** gross, clipped at ±5 (as E1).
+
+### Gate (per arm, H8 and H12)
+
+- **Features:** baseline 36 + F3 (as E1). G = D-010 parameters.
+- **Walk-forward:** FOLDS as D-018. Training rows have actual exit time
+  ≤ fold start − 72 h.
+- **Score** = gross prediction − (entry half-spread + the training
+  median exit half-spread by pair × exit hour) − financing for the
+  rollovers that holding would cross. All of these are known at t or
+  come from training rows only.
+- **Policy:**
+  - P10 (score ≥ the fold's training 90th percentile; the higher score
+    if both sides qualify);
+  - plus a sign condition, score > 0, so that no trade is expected to
+    lose after costs.
+- **Portfolio:** as D-022b/D-023 (one position per pair, every trade
+  risks 1 R, daily marks at 21:00 UTC, √260), over development days
+  2010-01-01 to 2019-12-31.
+
+### Criteria (development window; Bonferroni over 2 arms, 97.5% CIs)
+
+- **C1** daily Sharpe > 0 and its CI lower bound > 0;
+- **C2** per-trade mean above the 95th percentile of 20 shuffled-target
+  refits through the same policy and portfolio;
+- **C3** Sharpe > 0 in both halves (2010–14 and 2015–19);
+  **per-trade mean > 0 in 2016–2019**; and per-trade mean > 0 in ≥ 2/3
+  of pairs with ≥ 50 trades;
+- **C4** a positive control planted at ρ_req is detected, as D-021;
+- **C5** ≥ 250 trades a year.
+
+Order (no effect on the verdict): C1, C3 and C5 first; C2 and C4 only
+for an arm that passes them. If both arms pass, the one with the
+higher Sharpe CI lower bound is frozen.
+
+### Validation (once, frozen arm only)
+
+- Fit the 2020 and 2024 folds, then run the same policy and portfolio
+  from 2020-01-01 to TEST_START.
+- **Pass:** Sharpe > 0 and per-trade mean > 0 (point estimates; the
+  window is about 4.3 years, so CIs are reported, not required).
+- **Promotion to the test set** additionally needs DSR ≥ 0.95 at
+  N = 100 on 2010 to TEST_START.
+
+### Reported, not tested
+
+- ρ, ρ_req and headroom by arm and period. The 24 h E1 gate on the
+  same development rows is the reference.
+- Trades, per-trade mean and Sharpe by entry hour, by year, by pair
+  and by side. The hour shows whether the cost-aware score chose cheap
+  hours.
+- Cost breakdown: spread, financing.
+- The P10 policy without the score > 0 condition.
+
+**Consequence.**
+- **If an arm passes and validates:** it becomes the entry for exit
+  research (D-024 stages B–D, on this horizon), then s06.
+- **If C1 fails but ρ rises clearly over the 24 h gate:** the horizon is
+  right and the remaining gap is cost. The next step targets execution
+  or new information.
+- **If ρ does not rise:** the A1 peak does not translate into a better
+  gate, and the next step is new data (carry).
+
+### D-025 development result (run 2026-11-20, `python -m research.p5_ml.s05c_short_horizon`)
+
+**Neither arm passes (C1 and C3 fail; C5 passes), so nothing is frozen
+and the validation window stays unopened.** This is still the first
+gate whose ρ exceeds ρ_req, with positive Sharpe in both halves and in
+2016–19. Evidence: `artifacts/p5_ml/s05c_short_horizon/evaluate.json`,
+`evaluate.log` and `daily_H*.csv`.
+
+| Arm (P10 + score > 0) | ρ (ρ_req) | Headroom | Trades/yr | Daily Sharpe (97.5% CI) | Halves | Per-trade net R (95% CI) | 2016–19 per trade | Pairs > 0 |
+|---|---|---|---|---|---|---|---|---|
+| H8 | **0.064** (0.060) | **1.08** | 1,301 | +0.44 (−0.42, +1.23) | +0.47 / +0.44 | +0.038 (−0.025, +0.102) | +0.058 | 9/14 |
+| H12 | **0.061** (0.056) | **1.10** | 1,583 | +0.50 (−0.21, +1.27) | +0.42 / +0.71 | +0.044 (−0.016, +0.109) | +0.124 | 7/15 |
+
+- **The horizon change worked on information.**
+  - ρ rose from 0.033 (the E1 24 h gate on its own label) to 0.064 /
+    0.061. The 24 h E1 score itself ranks the 8 h label at ρ 0.051.
+  - It held up after 2016: ρ 0.058 (H8) and 0.049 (H12) in 2016–19,
+    against 0.066 / 0.065 in 2010–15.
+  - Headroom is above 1 for the first time in D-016 to D-025.
+- **Why it still fails:**
+  - **C1:** the Sharpe CIs (±0.8) include 0.
+  - **C3:** pairs positive are 9/14 for H8, just short of 2/3 (0.64),
+    and 7/15 for H12. The halves and 2016–19 parts of C3 pass.
+- **Power, not just signal.** On 10 years of daily data the Sharpe se is
+  about 1/√10 ≈ 0.32, so a two-sided 97.5% lower bound above 0 needs a
+  true Sharpe of about 0.7 or more. At Sharpe ≈ 0.45–0.5, C1 is close to
+  undetectable on the development window. This is a design limit of C1
+  as declared, stated here, not used to soften the verdict.
+- **The profit is concentrated (post hoc, not tested):**
+  - **By entry hour:** 0 UTC is +0.139 (H8) and +0.182 (H12) per trade
+    over 3,740 / 6,800 trades; 12 UTC is −0.108 / −0.216; the other
+    hours are mixed.
+  - **By side:** sells +0.065 / +0.079, buys +0.009 / +0.008.
+  - These patterns were not declared. They are hypotheses for a new
+    declaration, not results.
+- **Costs per trade (H8):** entry half-spread 0.055, exit 0.059,
+  financing 0.004; gross 0.156 R. The cost-aware score did *not*
+  concentrate entries in the cheap 13–19 UTC window. Most selected
+  entries are at 0 and 8 UTC.
+- P10 without the score > 0 condition: H8 Sharpe +0.17, H12 +0.51.
+
+**Consequence (as declared).**
+- C1 fails, but ρ rises clearly over the 24 h gate. As declared, this
+  means **the horizon is right and the remaining gap is
+  cost/statistical strength**.
+- Nothing is frozen and the 2020+ window remains unopened.
+- Two directions follow:
+  - **breadth:** more independent decisions (hourly decision times, not
+    only 4-hourly) to raise the Sharpe of the same per-trade edge;
+  - **the 0 UTC concentration:** a mechanism hypothesis (Asian-open
+    liquidity), to be declared and tested on its own.
+
+## D-026 (declared 2026-11-20): breadth, hourly decisions with staggered positions (s05d)
+
+**Question.** The D-025 gate (8 h / 12 h, cost-aware) has ρ above ρ_req
+but a Sharpe of about 0.45–0.5, too low to clear a 97.5% CI on 10 years.
+Does deciding at every H1 close instead of every 4 h, with overlapping
+positions sized so a pair never exceeds 1 R, raise the portfolio
+Sharpe enough to pass?
+
+**Mechanism and falsification.**
+- Sharpe grows with the square root of the number of *independent*
+  bets.
+- Hourly decisions give 4× the candidates. Neighbouring hours share
+  most of their information (overlapping 8–12 h windows), so the
+  effective gain is less than 2× and may be small.
+- A staggered construction, in the style of Jegadeesh–Titman
+  overlapping portfolios, turns the extra decisions into averaging
+  rather than into a choice of which signal comes first.
+- **Falsified if** the staggered portfolio's Sharpe is not clearly
+  above D-025's (+0.44 / +0.50) and C1 still fails.
+- A one-per-pair hourly portfolio is reported so that more decision
+  times can be separated from more overlap.
+
+**Fixed from D-025.** Arms H8 and H12; labels and costs (bid/ask at
+the M15 open, the 2% adverse financing stress); the target (gross,
+clipped ±5); features (baseline 36 + trigger column + F3); G = D-010
+parameters; folds and purge (actual exit time ≤ fold start − 72 h);
+the cost-aware score (gross prediction − entry half-spread − the
+training-median exit half-spread by pair × exit hour − forecast
+financing); the policy (P10 + score > 0); the development window
+2010–2019; the validation window 2020 to TEST_START, opened once.
+
+### Changes
+
+- **Decisions:** every H1 close, not only 0/4/8/12/16/20 UTC, with
+  both-side candidates as before.
+  - Features are rebuilt from the same pair contexts (`pair_context`
+    and `own_features`) for all hours.
+  - **Check:** at the 4-hourly times, the rebuilt features and labels
+    must equal the D-019 cache and the D-025 labels exactly (max
+    difference 0); otherwise stop for a fix.
+- **Gate:** retrained on the hourly rows, with the same parameters.
+  The P10 threshold is the fold's training 90th percentile of the
+  hourly training scores.
+- **Portfolio S (tested), staggered:** each selected hourly signal opens
+  a slice of size 1/H R (1/8 for H8, 1/12 for H12) held for H hours.
+  - At most one slice per pair per hour, so a pair's gross exposure is
+    ≤ 1 R.
+  - Each slice pays its own spreads and financing: no netting of
+    overlapping or opposite slices, which is conservative.
+  - Daily marks as D-025, summed over slices and pairs; √260.
+- **Portfolio O (reported):** one position per pair, 1 R, hourly
+  decisions (the D-025 rule).
+
+### Criteria (portfolio S; development window; Bonferroni over 2 arms, 97.5% CIs)
+
+- **C1** daily Sharpe > 0, CI lower bound > 0;
+- **C2** per-slice mean above the 95th percentile of 20 shuffled-target
+  refits through the same policy and portfolio;
+- **C3** Sharpe > 0 in both halves (2010–14 and 2015–19); per-slice
+  mean > 0 in 2016–2019; per-slice mean > 0 in ≥ 2/3 of pairs with ≥
+  50 R-equivalent trades (slices × 1/H);
+- **C4** a positive control planted at ρ_req is detected;
+- **C5** ≥ 250 R-equivalent trades a year.
+
+Order: C1, C3 and C5 first; C2 and C4 only for an arm that passes them.
+If both pass, the arm with the higher Sharpe CI lower bound is frozen.
+Validation and promotion are as D-025 (point Sharpe > 0 and per-slice
+mean > 0 on 2020 to TEST_START; DSR ≥ 0.95 at N = 100).
+
+### Reported
+
+- ρ and headroom on the hourly rows, by period.
+- The effective breadth gain: portfolio S Sharpe / D-025 Sharpe, and
+  the correlation of daily P&L between portfolio S and D-025.
+- Results by entry hour (all 24), year, pair and side; costs; mean
+  gross exposure per pair; portfolio O.
+
+**Trials:** +2 (DSR N = 100 already allows for this).
+
+**Consequence.**
+- **If an arm passes and validates:** it becomes the entry for exit
+  research and s06.
+- **If Sharpe rises but C1 still fails:** breadth helps but is not
+  enough. Next: more pairs, or the 0 UTC hypothesis, each declared
+  separately.
+- **If Sharpe does not rise:** hourly signals are not independent bets.
+  The gap is per-trade edge, and the next step is new information.
+
+### D-026 development result (run 2026-11-20, `python -m research.p5_ml.s05d_hourly_breadth`)
+
+**Neither arm passes (C1 and C3 fail; C5 passes). Breadth lowered the
+Sharpe instead of raising it.** Nothing is frozen and the validation
+window stays unopened. The rebuild check passed exactly: all 802,818
+4-hourly rows match the D-019 cache and the D-025 labels with
+difference 0, out of 3,181,796 hourly candidates. Evidence:
+`artifacts/p5_ml/s05d_hourly_breadth/evaluate.json`, `check.json` and
+`daily_*.csv`.
+
+| Arm | ρ (ρ_req) | Portfolio | R-trades/yr | Sharpe (97.5% CI) | Halves | Per trade | 2016–19 | Pairs > 0 | vs D-025 Sharpe |
+|---|---|---|---|---|---|---|---|---|---|
+| H8 | 0.071 (0.066) | S staggered | 835 | +0.28 (−0.39, +0.95) | +0.43 / +0.01 | +0.024 | +0.008 | 9/14 | 0.44 (ratio 0.64, corr 0.62) |
+| H8 | | O one-per-pair | 1,775 | −0.02 | −0.05 / +0.06 | −0.001 | +0.011 | 9/15 | |
+| H12 | 0.063 (0.061) | S staggered | 804 | +0.34 (−0.45, +1.13) | +0.59 / −0.14 | +0.031 | +0.006 | 9/14 | 0.50 (ratio 0.69, corr 0.71) |
+| H12 | | O one-per-pair | 1,987 | +0.35 | +0.48 / +0.15 | +0.026 | +0.049 | 8/15 | |
+
+- **Ranking held, the portfolio did not.**
+  - ρ on hourly rows is 0.071 (H8) and 0.063 (H12), with H8 equal in
+    2010–15 and 2016–19 (0.070 each).
+  - The selected trades are worse, though. Hourly decisions add many
+    entries at hours where the selected trades lose (below), and the
+    staggered S portfolio is only 0.62–0.71 correlated with D-025 while
+    being worse.
+  - Falsified as declared: hourly signals are not extra independent
+    bets of the same quality.
+- **A smooth session pattern by entry hour (post hoc, H8 S per-slice
+  net R):**
+
+| UTC hour | 23 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13–18 | 19–22 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| H8 | +0.06 | +0.11 | +0.10 | +0.10 | +0.11 | +0.07 | +0.10 | +0.08 | +0.06 | −0.02 | −0.15 | −0.17 | −0.17 | −0.16 | −0.04 to −0.10 | +0.01 to +0.04 |
+| H12 | +0.09 | +0.15 | +0.08 | +0.05 | +0.08 | +0.07 | +0.04 | +0.07 | +0.04 | +0.01 | −0.20 | −0.21 | −0.17 | −0.11 | −0.11 to +0.04 | −0.07 to +0.11 |
+
+  - Entries from 23 to 07 UTC (the Asian session, before London) are
+    positive at every hour, for both arms. Entries from 09 to 12 UTC
+    (the London morning) are strongly negative at every hour.
+  - This extends D-025's 0 UTC / 12 UTC finding to all 24 hours, with
+    neighbouring hours agreeing. It is still on the same development
+    data, so it is a hypothesis with internal consistency, not an
+    independent result.
+  - Sells beat buys again: +0.055 against −0.012 (H8 S).
+- **The cost-aware score did not exclude the London-morning hours.**
+  Its gross forecast does not capture the session dependence of the
+  realised edge.
+
+**Consequence (as declared: Sharpe did not rise).**
+- Hourly breadth is rejected. The gap is per-trade edge, not the number
+  of bets.
+- The session structure is now the leading hypothesis. Mechanism: the
+  gate's 8–12 h edge holds in the low-liquidity Asian session, and the
+  London open's information flow overrides it.
+- **It can be tested out of sample:** the 2020 to TEST_START validation
+  window has never been used for any session or hour analysis.
+
+## D-027 (declared 2026-11-20): session hypothesis, Asian-session entries, one out-of-sample test (s05e)
+
+**Hypothesis.** The short-horizon gate (D-025/D-026) has a per-trade
+edge in the low-liquidity Asian session that the London open's
+information flow overrides:
+- entries from 23:00 to 07:00 UTC (entry hours 23, 0, …, 7) make money
+  after costs;
+- entries from 09:00 to 12:00 UTC lose.
+
+This was found post hoc on the development window (D-025, D-026). The
+test is therefore **only** the 2020 to TEST_START validation window,
+which has never been used for any hour or session analysis.
+
+**Mechanism and falsification.**
+- In thin Asian trading, the gate's features (recent path, regime,
+  volatility) describe order flow that is not yet hit by news, and its
+  8–12 h forecast plays out. From about 08:00 UTC, the European open
+  brings new information and liquidity that reprice the pair and break
+  the forecast.
+- **Falsified if,** in the validation window, the Asian-minus-London
+  per-trade difference is not positive with its CI above 0 (V2).
+
+**Sessions (fixed now).** Asian = entry hours 23–07 UTC; London
+morning = 09–12 UTC. Both come from the development window and are not
+tuned further.
+
+### Strategy to freeze (chosen on development data only, before validation)
+
+- **Candidates (4):** arm H8 or H12 × construction:
+  - **G4:** the D-025 gate on the 4-hourly grid, one position per pair
+    (Asian entry hours on this grid: 0 and 4 UTC);
+  - **G1:** the D-026 gate on the hourly grid, staggered 1/H-R slices.
+- **Rule for all:** the D-025 policy (P10 + score > 0), restricted to
+  Asian entry hours, with the same costs and portfolio construction as
+  in D-025 / D-026.
+- **Freeze rule:** compute each candidate's development (2010–2019)
+  daily Sharpe and its 97.5% CI, and freeze the one with the highest
+  CI lower bound. Ties go to fewer trades (lower cost risk).
+- This is an in-sample choice. The development figures are reported,
+  not tested. It counts as 4 trials (DSR N = 100 still covers D-016
+  to D-027).
+
+### Validation (run once, frozen strategy only)
+
+- Fit the frozen gate's 2020 and 2024 folds, as declared for D-025 /
+  D-026: training rows exit ≤ fold start − 72 h, and every model sees
+  only earlier data.
+- Run the frozen strategy from 2020-01-01 to TEST_START.
+- **V1:** daily Sharpe > 0 and per-trade mean > 0 (point estimates;
+  about 4.3 years). The 95% CIs are reported.
+- **V2 (the mechanism test):** with the frozen gate and policy at
+  *all* hours (no session filter), the per-trade mean of entries from
+  23 to 07 UTC minus that of entries from 09 to 12 UTC is > 0, with a
+  month-block 95% CI lower bound > 0.
+- **V3:** per-trade mean > 0 in at least 3 of the 5 calendar years
+  2020–2024 (2024 being partial), and in ≥ 2/3 of pairs with ≥ 30
+  trades.
+
+**Pass** = V1, V2 and V3. A pass means the strategy goes to the
+promotion check: a DSR ≥ 0.95 at N = 100 on the full 2010 to
+TEST_START daily series. Then, and only then, a single run on the
+untouched test set (from TEST_START), to be declared separately.
+
+### Reported, not tested
+
+- Per-hour per-trade means in validation, and their Spearman
+  correlation with the development per-hour means across the 24 hours
+  (for G1) or the 6 grid hours (for G4).
+- Validation results by pair, side, year and period; costs; the
+  Asian-only and the unrestricted strategies side by side.
+- The other three candidates in validation are reported only after the
+  frozen one is scored, and are labelled as not tested.
+
+**Consequence.**
+- **Pass:** the declared test-set run, then live paper trading with the
+  frozen strategy.
+- **V2 passes but V1 fails:** the session effect is real but the edge
+  is too small after costs. Next: cost reduction inside the Asian
+  session (execution), or new data.
+- **V2 fails:** the session pattern was a development-window artefact.
+  It is dropped, and the next step is new information (carry).
+
+### D-027 result (run 2026-11-20, `python -m research.p5_ml.s05e_session`)
+
+**Validation fails: V1, V2 and V3 all fail.** As declared, the
+session hypothesis is dropped, and the validation window (2020 to
+TEST_START) is now used. Evidence:
+`artifacts/p5_ml/s05e_session/freeze.json`, `validate.json`,
+`others.json` and `val_daily_G4_H12.csv`.
+
+**Freeze (development 2010–2019, Asian entries only; in-sample).**
+
+| Candidate | Trades | Sharpe (97.5% CI) | Per trade | Pairs > 0 |
+|---|---|---|---|---|
+| G4_H8 | 6,175 | +0.91 (+0.06, +1.76) | +0.096 | 10/14 |
+| **G4_H12 (frozen)** | 10,561 | **+1.06 (+0.23, +1.81)** | +0.117 | 9/15 |
+| G1_H8 | 40,955 slices | +0.90 (+0.19, +1.62) | +0.092 | 11/14 |
+| G1_H12 | 58,230 slices | +0.70 (−0.07, +1.48) | +0.078 | 11/14 |
+
+**Validation of G4_H12, 2020-01-01 to TEST_START (the only test).**
+- **V1:** Sharpe −0.06 (95% CI −1.10, +0.95); per trade −0.007 R
+  (−0.125, +0.116); 3,667 trades. **Fails.**
+- **V2:** with no session filter, Asian −0.026 R (3,307 trades) and
+  London morning −0.150 (305 trades). The difference is +0.124, but
+  its CI (−0.171, +0.430) includes 0. **Fails.**
+- **V3:** years +0.061, −0.096, +0.105, −0.017 and −0.256 (2024
+  partial): 2 of 5 positive. Pairs positive 7/14. **Fails.**
+- Hour profile, development vs validation: Spearman +0.37 over the six
+  grid hours. Sells +0.046, buys −0.060.
+- Implementation note: "the 2020 and 2024 folds" in the declaration
+  means the validation folds of FOLDS: yearly 2020–2023 plus 2024-01
+  to TEST_START, which is what ran.
+
+**The other candidates (reported after the verdict; not tested and not
+to be selected):**
+
+| Candidate | Sharpe | Per trade | Asian − London (95% CI) |
+|---|---|---|---|
+| G4_H8 | −0.02 | −0.002 | +0.212 (−0.122, +0.561) |
+| G1_H8 | +0.28 | +0.035 | +0.079 (−0.131, +0.307) |
+| G1_H12 | +0.36 | +0.047 | +0.268 (−0.005, +0.551) |
+
+**Reading.**
+- The *direction* of the session contrast replicates in all four
+  (London-morning entries are the worst). But no CI excludes 0, and
+  the Asian-session edge itself falls from about +0.1 R per trade in
+  development to about 0 to +0.05 R in validation.
+- The development Sharpe of about 1 was largely the result of choosing
+  the hours on the same data.
+- Selecting G1_H12 now, because it looks best in validation, would be
+  selection on the test window. It is not done.
+
+**Consequence (as declared: V2 fails).**
+- The session pattern is treated as a development-window artefact for
+  decision purposes, and the strategy is not promoted.
+- The 2020+ window can no longer serve as clean validation for this
+  family (the short-horizon E1-feature gates). Any future claim for
+  it needs the untouched test set or new data.
+- The next step is new information (carry / rate differentials), as
+  D-022 to D-025 also concluded.
