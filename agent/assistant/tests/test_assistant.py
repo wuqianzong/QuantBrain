@@ -97,8 +97,16 @@ class ToolTests(unittest.TestCase):
         report = tools.closed_trades("live", count=10)["live"]
         trades = report["trades"]
         self.assertEqual(len(trades), 2)
+        self.assertEqual(report["open_trade_count"], 1)
         account_names = {t["account_name"] for t in trades}
         self.assertEqual(account_names, {"Primary SGD", "Secondary USD"})
+
+    def test_open_positions_includes_masked_account_id(self) -> None:
+        tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)
+        positions = tools.open_positions("live")["live"]
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["account_name"], "Primary SGD")
+        self.assertEqual(positions[0]["masked_account_id"], "••••8001")
 
     def test_routine_messages_filtered_and_unknown_tools_refused(self) -> None:
         tools = ConsoleTools({"live": "http://127.0.0.1:8766"}, fetch=fake_fetch)
@@ -141,9 +149,34 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Not verified against console data: 250.75", answer)
 
     def test_number_check_accepts_rounding_and_question_numbers(self) -> None:
-        evidence = [{"nav": "1001.5", "pl": -44.0, "time": "2026-10-02T06:04:22Z"}]
-        self.assertEqual(unsupported_numbers("NAV 1,001.50, P/L -44.00, on 2026-10-02", evidence), [])
+        evidence = [{"nav": "1001.5", "pl": -44.0, "units": 1000.0, "time": "2026-10-02T06:04:22Z"}]
+        self.assertEqual(unsupported_numbers("NAV 1,001.50, 1,000 units, P/L -44.00, on 2026-10-02", evidence), [])
         self.assertEqual(unsupported_numbers("last 100 trades", [], question="show last 100 trades"), [])
+
+    def test_no_tool_reply_triggers_live_tool_nudge(self) -> None:
+        assistant = self._assistant([
+            {"role": "model", "parts": [{"text": "I cannot see any open positions."}]},
+            {"role": "model", "parts": [{"functionCall": {"name": "open_positions", "args": {"instance": "live"}}}]},
+            {"role": "model", "parts": [{"text": "LIVE: EUR/USD SELL 1,000 units."}]},
+        ])
+        self.assertEqual(assistant.answer("any open trade?"), "LIVE: EUR/USD SELL 1,000 units.")
+        self.assertEqual(len(assistant.model.seen), 3)
+
+    def test_expired_history_is_cleared_before_next_question(self) -> None:
+        now = [0.0]
+        model = FakeModel([
+            {"role": "model", "parts": [{"functionCall": {"name": "open_positions", "args": {"instance": "live"}}}]},
+            {"role": "model", "parts": [{"text": "LIVE: 1 open trade."}]},
+            {"role": "model", "parts": [{"functionCall": {"name": "open_positions", "args": {"instance": "live"}}}]},
+            {"role": "model", "parts": [{"text": "LIVE: 1 open trade."}]},
+        ])
+        assistant = Assistant(model=model, tools=ConsoleTools({"live": "x"}, fetch=fake_fetch),
+                              history_ttl_seconds=60.0, monotonic=lambda: now[0])
+        assistant.answer("open trades?")
+        now[0] = 120.0
+        assistant.answer("open trades?")
+        # The second turn's first model call should have only the fresh user prompt (no stale history).
+        self.assertEqual(len(model.seen[2]), 1)
 
 
 class TelegramTests(unittest.TestCase):

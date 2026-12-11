@@ -20,7 +20,7 @@ _ACCOUNT_ID = re.compile(r"\b\d{3}-\d{3}-\d{5,9}-\d{3}\b")
 
 
 def http_get_json(url: str) -> Any:
-    with urllib.request.urlopen(url, timeout=20) as response:
+    with urllib.request.urlopen(url, timeout=35) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -170,7 +170,12 @@ class ConsoleTools:
     def open_positions(self, instance: str | None = "all") -> dict[str, Any]:
         def build(name: str) -> list[dict[str, Any]]:
             s = self._status(name)
-            account_name = s.get("account", {}).get("name")
+            account = s.get("account", {})
+            account_name = account.get("name")
+            selected = (s.get("accounts") or {}).get("selected_rule_account_id")
+            rule_based = (s.get("accounts") or {}).get("rule_based") or []
+            active_sub = next((a for a in rule_based if selected and a.get("account_id") == selected), {})
+            masked_id = active_sub.get("masked_account_id") or account.get("account_id")
             fields = ("trade_id", "instrument", "side", "units", "entry_price", "open_time", "unrealized_pl",
                       "stop_loss", "take_profit", "profile")
             positions = []
@@ -179,7 +184,8 @@ class ConsoleTools:
                     positions.append({"error": p["error"]})
                     continue
                 pos = {k: p.get(k) for k in fields}
-                pos["account_name"] = account_name
+                pos["account_name"] = p.get("account_name") or account_name
+                pos["masked_account_id"] = p.get("masked_account_id") or masked_id
                 positions.append(pos)
             return positions
         return self._each(instance, build)
@@ -209,7 +215,14 @@ class ConsoleTools:
                     trade_info["masked_account_id"] = masked_id
                     trades.append(trade_info)
             trades.sort(key=lambda t: str(t.get("close_time") or ""), reverse=True)
-            return {"currency": status.get("account", {}).get("currency"), "trades": trades[:count], "totals": totals}
+            account = status.get("account", {})
+            return {
+                "currency": account.get("currency"),
+                "open_trade_count": account.get("open_trade_count"),
+                "unrealized_pl": account.get("unrealized_pl"),
+                "trades": trades[:count],
+                "totals": totals,
+            }
         return self._each(instance, build)
 
     def recent_activity(self, instance: str | None = "all", only_problems: bool = False, limit: int = 15) -> dict[str, Any]:
@@ -240,7 +253,7 @@ class ConsoleTools:
         return self._each(instance, build)
 
 
-_INSTANCE = {"type": "STRING", "description": "Which console: 'demo', 'live' or 'all' (default all)."}
+_INSTANCE = {"type": "STRING", "description": "Which console: 'demo' (practice/mock), 'live' (real), or 'all' (default all)."}
 
 # Gemini function declarations (OpenAPI-style schema subset).
 TOOL_DECLARATIONS: list[dict[str, Any]] = [
@@ -248,9 +261,9 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
      "parameters": {"type": "OBJECT", "properties": {"instance": _INSTANCE}}},
     {"name": "subaccounts", "description": "All authorized OANDA subaccounts with name, masked ID, currency, balance, NAV, open trade count, and which account is currently active for automated trading.",
      "parameters": {"type": "OBJECT", "properties": {"instance": _INSTANCE}}},
-    {"name": "open_positions", "description": "Open trades with entry price, current stop-loss and take-profit, unrealized P/L, strategy profile, and account name.",
+    {"name": "open_positions", "description": "Currently open/active trades (use this for open positions and unrealized P/L) with entry price, current stop-loss and take-profit, unrealized P/L, strategy profile, and account name.",
      "parameters": {"type": "OBJECT", "properties": {"instance": _INSTANCE}}},
-    {"name": "closed_trades", "description": "Recently closed trades across all authorized subaccounts with entry/close prices, realized P/L, close reason, account name, plus totals.",
+    {"name": "closed_trades", "description": "ONLY already-closed historical trades across all authorized subaccounts with entry/close prices, realized P/L, close reason, account name, plus totals (also reports open_trade_count).",
      "parameters": {"type": "OBJECT", "properties": {"instance": _INSTANCE,
                     "count": {"type": "INTEGER", "description": "How many recent trades (1-100, default 20)."}}}},
     {"name": "recent_activity", "description": "Recent console events: entries, exits, stop changes, errors and warnings (routine cycle messages removed).",
