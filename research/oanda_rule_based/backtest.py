@@ -72,6 +72,7 @@ class Position:
     last_protection_reason: str = "initial"
     remaining: float = 1.0
     banked_usd: float = 0.0
+    units: float = 1000.0
 
 
 @dataclass
@@ -80,6 +81,7 @@ class Pending:
     created_time: pd.Timestamp
     expiry_time: pd.Timestamp
     created_h4_index: int
+    units: float = 1000.0
 
 
 class HistoricalSnapshots:
