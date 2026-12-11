@@ -9,6 +9,8 @@
 - [Development and deployment guidelines](architecture/development-and-deployment-guidelines.md)
 - [MetaTrader and OANDA broker architecture](architecture/broker-adapters.md)
 - [Python-enabled OANDA strategy pipeline: P1, P2, P5 and shared exits](architecture/python-oanda-strategy-pipeline.md)
+- [P1/P2 production parameter reference (including Slot 2 add-on)](architecture/p1p2-production-parameter-reference.md)
+- [P1/P2 Strict-Child Slot 2 conditional add-on strategy specification](architecture/p1p2-cond-adx-addon-strategy.md)
 - [Profile 1/2 exit-overlay and statistical uncertainty study](architecture/p1p2-exit-overlay-study.md)
 - [Spike-move studies: fade, pullback entry and H4 spike entry](architecture/spike-move-studies.md)
 - [Published FX flow effects at retail costs (month-end, FOMC, gotobi, dollar carry)](architecture/retail-flow-effects-study.md)

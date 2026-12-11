@@ -86,6 +86,7 @@ is still the MetaTrader behavioral reference.
 | `RuleBasedTrendEntries.profile2()` | `63834` | first five digits `63834` | Console-managed OANDA practice runtime, GTD limit orders, and causal replay implemented; forward validation in progress |
 | `UptrendExitFamily` | any strategy | prefix `73834` | Broker-neutral protection engine wired to OANDA trade management |
 | `DowntrendExitFamily` | any strategy | prefix `63834` | Broker-neutral protection engine wired to OANDA with persistent profit tracking |
+| `RuleBasedAddonConfig` (Slot 2 Strict-Child) | `73834` / `63834` (`-s2-`, `s=2\|parent=<id>`) | prefix `73834` / `63834` (`0.5×` scale) | Implemented in console/runtime (off by default in production config; active on Demo `EUR_USD` & `USD_JPY` P1/P2). See [P1/P2 Strict-Child Slot 2 spec](architecture/p1p2-cond-adx-addon-strategy.md) |
 
 The prefix sharing is intentional. For example, `73834`, `7383401`, and
 `738348` belong to the same broker-neutral uptrend exit family while retaining

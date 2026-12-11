@@ -354,6 +354,7 @@ class PracticeStrategySupervisor:
                         "exit_threshold_scale": pair.exit_scale_for_profile(profile),
                         "entries": asdict(pair.entries),
                         "exits": asdict(pair.exits),
+                        "addon": asdict(pair.addon_for_profile(profile)),
                     },
                 }
                 for profile in (1, 2)
@@ -1137,6 +1138,7 @@ class PracticeStrategySupervisor:
                             profile,
                             entry_parameters=parameters["entries"],
                             exit_parameters=parameters["exits"],
+                            addon_parameters=parameters.get("addon"),
                         )
                     self._rule_trader.apply_profile_controls(
                         tuple(

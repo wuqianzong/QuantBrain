@@ -701,11 +701,17 @@ class OandaBroker(BrokerAdapter):
     def _client_comment(intent: OrderIntent) -> str:
         magic = intent.metadata.get("legacy_magic")
         profile = intent.metadata.get("profile")
+        slot = intent.metadata.get("slot")
+        parent_trade_id = intent.metadata.get("parent_trade_id")
         parts = ["QuantBrain"]
         if magic is not None:
             parts.append(f"m={magic}")
         if profile is not None:
             parts.append(f"p={profile}")
+        if slot is not None and int(slot) != 1:
+            parts.append(f"s={int(slot)}")
+        if parent_trade_id:
+            parts.append(f"parent={parent_trade_id}")
         return "|".join(parts)[:128]
 
     @staticmethod

@@ -33,6 +33,32 @@ def _strict_dataclass(cls: type[T], value: Mapping[str, Any], name: str) -> T:
 
 
 @dataclass(frozen=True)
+class RuleBasedAddonConfig:
+    """Strict-child Slot 2 conditional add-on configuration (disabled by default)."""
+
+    enabled: bool = False
+    min_h4_adx: float = 25.0
+    size_ratio: float = 0.5
+    exit_scale_ratio: float = 0.5
+    strict_child_close_with_parent: bool = True
+    cancel_pending_on_parent_close: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError("addon.enabled must be true or false")
+        if not isinstance(self.strict_child_close_with_parent, bool):
+            raise ValueError("addon.strict_child_close_with_parent must be true or false")
+        if not isinstance(self.cancel_pending_on_parent_close, bool):
+            raise ValueError("addon.cancel_pending_on_parent_close must be true or false")
+        if self.min_h4_adx <= 0:
+            raise ValueError("addon.min_h4_adx must be positive")
+        if self.size_ratio <= 0 or self.size_ratio > 1.0:
+            raise ValueError("addon.size_ratio must be in (0, 1]")
+        if self.exit_scale_ratio <= 0 or self.exit_scale_ratio > 1.0:
+            raise ValueError("addon.exit_scale_ratio must be in (0, 1]")
+
+
+@dataclass(frozen=True)
 class RuleBasedPairParameters:
     """Complete independently reproducible configuration for one instrument."""
 
@@ -50,6 +76,8 @@ class RuleBasedPairParameters:
     entries: RuleBasedTrendConfig = RuleBasedTrendConfig()
     exits: RuleBasedExitConfig = RuleBasedExitConfig()
     snapshots: SnapshotParameters = SnapshotParameters()
+    profile_1_addon: RuleBasedAddonConfig = RuleBasedAddonConfig()
+    profile_2_addon: RuleBasedAddonConfig = RuleBasedAddonConfig()
 
     def __post_init__(self) -> None:
         if not _INSTRUMENT.fullmatch(self.instrument):
@@ -83,6 +111,9 @@ class RuleBasedPairParameters:
             else self.profile_2_exit_threshold_scale
         )
 
+    def addon_for_profile(self, profile: int) -> RuleBasedAddonConfig:
+        return self.profile_1_addon if profile == 1 else self.profile_2_addon
+
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "RuleBasedPairParameters":
         value = _migrate_v1_pair(value)
@@ -101,6 +132,12 @@ class RuleBasedPairParameters:
         )
         payload["snapshots"] = _strict_dataclass(
             SnapshotParameters, payload.get("snapshots", {}), "snapshot"
+        )
+        payload["profile_1_addon"] = _strict_dataclass(
+            RuleBasedAddonConfig, payload.get("profile_1_addon", {}), "profile_1_addon"
+        )
+        payload["profile_2_addon"] = _strict_dataclass(
+            RuleBasedAddonConfig, payload.get("profile_2_addon", {}), "profile_2_addon"
         )
         return cls(**payload)
 

@@ -148,12 +148,11 @@ class SellProfitTrack:
     def discount(self, profit: float, threshold_scale: float) -> float:
         if self.maximum_profit_units <= 0:
             return 0.0
-        # This intentionally mirrors the current MQL5 expression, including
-        # its use of raw account-currency profit against normalized max profit.
+        normalized_profit = profit / threshold_scale
         return _mql_round(
             min(
                 1.0,
-                (self.maximum_profit_units - profit) / self.maximum_profit_units,
+                (self.maximum_profit_units - normalized_profit) / self.maximum_profit_units,
             ),
             2,
         )

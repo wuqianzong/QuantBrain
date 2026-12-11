@@ -20,9 +20,10 @@ from typing import Any, Mapping
 from quantbrain.fileio import replace_file
 from quantbrain.strategies.rule_based_trend import RuleBasedTrendConfig
 from quantbrain.strategies.rule_based_trend_exits import RuleBasedExitConfig
+from quantbrain.strategies.rule_based_trend_presets import RuleBasedAddonConfig
 
 
-CONTROL_SCHEMA_VERSION = 7
+CONTROL_SCHEMA_VERSION = 8
 STRATEGY_IDS = ("profile_1", "profile_2", "profile_5_h3_shadow")
 
 
@@ -204,10 +205,17 @@ class StrategyControlStore:
             merged: dict[str, Any] = {}
             for instrument, defaults in pairs.items():
                 saved = before.get(instrument, {})
-                merged[instrument] = {
-                    profile_id: deepcopy(saved.get(profile_id, profile_defaults))
-                    for profile_id, profile_defaults in defaults.items()
-                }
+                merged[instrument] = {}
+                for profile_id, profile_defaults in defaults.items():
+                    entry = deepcopy(saved.get(profile_id, profile_defaults))
+                    params = entry.setdefault("parameters", {})
+                    if "addon" not in params:
+                        params["addon"] = deepcopy(
+                            profile_defaults.get("parameters", {}).get(
+                                "addon", asdict(RuleBasedAddonConfig())
+                            )
+                        )
+                    merged[instrument][profile_id] = entry
             state["pair_profiles"] = merged
             self._validate_pair_profiles(merged)
             if merged != before:
@@ -255,7 +263,7 @@ class StrategyControlStore:
                 if not isinstance(supplied, Mapping):
                     raise ValueError("parameters must be an object")
                 unknown_parameters = set(supplied) - {
-                    "units", "exit_threshold_scale", "entries", "exits"
+                    "units", "exit_threshold_scale", "entries", "exits", "addon"
                 }
                 if unknown_parameters:
                     raise ValueError(
@@ -265,7 +273,7 @@ class StrategyControlStore:
                 for name in ("units", "exit_threshold_scale"):
                     if name in supplied:
                         candidate["parameters"][name] = supplied[name]
-                for group in ("entries", "exits"):
+                for group in ("entries", "exits", "addon"):
                     if group in supplied:
                         values = supplied[group]
                         if not isinstance(values, Mapping):
@@ -336,7 +344,7 @@ class StrategyControlStore:
     def _migrate(self, state: Any) -> dict[str, Any]:
         if not isinstance(state, dict):
             raise ValueError("strategy control state must be an object")
-        if state.get("schema_version") in {1, 2, 3, 4, 5, 6}:
+        if state.get("schema_version") in {1, 2, 3, 4, 5, 6, 7}:
             migrated = deepcopy(state)
             previous_version = int(migrated["schema_version"])
             if previous_version <= 3:
@@ -350,6 +358,13 @@ class StrategyControlStore:
                         entries = parameters.get("entries", {})
                         for name, value in asdict(RuleBasedTrendConfig()).items():
                             entries.setdefault(name, value)
+            if previous_version <= 7:
+                for profiles in migrated.get("pair_profiles", {}).values():
+                    for profile in profiles.values():
+                        parameters = profile.get("parameters", {})
+                        addon = parameters.setdefault("addon", {})
+                        for name, value in asdict(RuleBasedAddonConfig()).items():
+                            addon.setdefault(name, value)
             for strategy_id in ("profile_1", "profile_2"):
                 strategy = migrated.get("strategies", {}).get(strategy_id, {})
                 if isinstance(strategy, dict):
@@ -406,7 +421,7 @@ class StrategyControlStore:
             raise ValueError("enabled must be true or false")
         parameters = value["parameters"]
         if not isinstance(parameters, Mapping) or set(parameters) != {
-            "units", "exit_threshold_scale", "entries", "exits"
+            "units", "exit_threshold_scale", "entries", "exits", "addon"
         }:
             raise ValueError("invalid pair-profile parameters")
         cls._number(parameters["units"], "units", 1.0, 1_000_000.0)
@@ -415,6 +430,7 @@ class StrategyControlStore:
         )
         entries = parameters["entries"]
         exits = parameters["exits"]
+        addon = parameters["addon"]
         if not isinstance(entries, Mapping) or set(entries) != {
             item.name for item in fields(RuleBasedTrendConfig)
         }:
@@ -423,8 +439,16 @@ class StrategyControlStore:
             item.name for item in fields(RuleBasedExitConfig)
         }:
             raise ValueError("invalid pair-profile exit parameters")
+        if not isinstance(addon, Mapping) or set(addon) != {
+            item.name for item in fields(RuleBasedAddonConfig)
+        }:
+            raise ValueError("invalid pair-profile addon parameters")
+        cls._number(addon["min_h4_adx"], "min_h4_adx", 1.0, 100.0)
+        cls._number(addon["size_ratio"], "size_ratio", 0.05, 1.0)
+        cls._number(addon["exit_scale_ratio"], "exit_scale_ratio", 0.05, 1.0)
         RuleBasedTrendConfig(**entries)
         RuleBasedExitConfig(**exits)
+        RuleBasedAddonConfig(**addon)
 
     @staticmethod
     def _number(value: Any, name: str, minimum: float, maximum: float) -> float:

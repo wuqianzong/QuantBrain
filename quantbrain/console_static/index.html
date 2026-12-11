@@ -347,8 +347,31 @@
       border-radius: 6px;
       text-align: center;
     }
-    .market-profile-status { color: var(--ink-dim); font-size: 12px; }
-    .market-profile-size { color: var(--muted); font-size: 11px; text-align: right; font-family: var(--font-mono); }
+    .market-profile-status { color: var(--ink-dim); font-size: 12px; white-space: nowrap; }
+    .market-profile-size { color: var(--muted); font-size: 11px; text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+    .market-profile-addon {
+      grid-column: 2 / -1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .market-addon-pill {
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--green);
+      background: var(--green-bg);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
     .market-profile.disabled { opacity: .55; }
 
     /* Live Activity Stream */
@@ -1349,8 +1372,25 @@
               ? 'Portfolio entry off · exits active'
               : `${shortOutcome(latest?.entry_results?.[`profile_${profile}`]?.status)} · exits active`;
           const size = document.createElement('span'); size.className = 'market-profile-size';
-          size.textContent = `${Number(pair[`profile_${profile}_units`]).toLocaleString()} order units · ${Number(pair[`profile_${profile}_exit_threshold_scale`]).toFixed(2)}× exit thresholds`;
-          row.append(profileName, status, size); profiles.appendChild(row);
+          const baseUnits = Number(pair[`profile_${profile}_units`]);
+          const baseScale = Number(pair[`profile_${profile}_exit_threshold_scale`]);
+          size.textContent = `${baseUnits.toLocaleString()} units · ${baseScale.toFixed(2)}× exits`;
+          row.append(profileName, status, size);
+          const addon = pair.profiles?.[`profile_${profile}`]?.parameters?.addon;
+          if (addon?.enabled) {
+            const addonRow = document.createElement('div');
+            addonRow.className = 'market-profile-addon';
+            const pill = document.createElement('span');
+            pill.className = 'market-addon-pill';
+            pill.textContent = 'SLOT 2 ON';
+            const detail = document.createElement('span');
+            const s2Units = Math.round(baseUnits * Number(addon.size_ratio ?? 0.5));
+            const s2Scale = (baseScale * Number(addon.exit_scale_ratio ?? 0.5)).toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+            detail.textContent = `+${s2Units.toLocaleString()}u · H4 ADX ≥ ${Number(addon.min_h4_adx ?? 25)} · ${s2Scale}× exits`;
+            addonRow.append(pill, detail);
+            row.appendChild(addonRow);
+          }
+          profiles.appendChild(row);
         });
         card.appendChild(profiles); container.appendChild(card);
       });
@@ -1718,6 +1758,36 @@
         `Sets how many recent processed swing-high or swing-low groups the exit engine uses to place protective levels.`,
         `Increasing it considers more historical extrema and can produce more conservative stops. Decreasing it focuses on the newest structure.`,
         `At 2, the engine considers the two most recent qualifying extrema groups.`
+      ),
+      addon_enabled: manual(
+        `Enables the Strict-Child Slot 2 conditional add-on for this pair and profile.`,
+        `When enabled, a second same-direction trade (Slot 2) may open on a later H4 bar while Slot 1 is open, no pending LIMIT order exists, and H4 ADX(14) meets the minimum threshold. Slot 1 remains 100% invariant to the baseline.`,
+        `OFF by default for safety. Enable in Demo first to observe Slot 2 attribution and parent-child exit behavior.`
+      ),
+      addon_min_h4_adx: manual(
+        `Minimum completed H4 ADX(14) required before a Slot 2 add-on may open.`,
+        `Higher values restrict add-ons to stronger trends and reduce whipsaw losses; lower values trigger more add-ons with higher drawdown.`,
+        `Default 25.0 is the verified round threshold (24.3 was the original research split).`
+      ),
+      addon_size_ratio: manual(
+        `Multiplier applied to Slot 1 order units when sizing a Slot 2 add-on.`,
+        `Controls how much additional exposure Slot 2 adds to an active Slot 1 position. Must be in (0, 1].`,
+        `At 0.5 with 1,000 Slot 1 units, Slot 2 opens 500 units (1,500 total while both are open).`
+      ),
+      addon_exit_scale_ratio: manual(
+        `Multiplier applied to exit_threshold_scale for Slot 2 dynamic exits.`,
+        `Keep equal to Size Ratio so Slot 2's profit-ladder milestones (e.g., 3R activation) correspond to the same price/ATR distance as Slot 1.`,
+        `At 0.5 on EUR/USD (scale 1.0) Slot 2 uses 0.50; on USD/JPY P1 (scale 0.75) Slot 2 uses 0.375.`
+      ),
+      addon_strict_child_close_with_parent: manual(
+        `Immediately market-closes an open Slot 2 whenever Slot 1 exits (SL, TP, or dynamic exit).`,
+        `Prevents orphaned 500-unit Slot 2 positions from lingering after Slot 1 closes or blocking fresh opposite-direction Slot 1 signals on non-hedging accounts.`,
+        `Recommended ON (verified +$29 net improvement and 100% Slot 1 baseline invariance).`
+      ),
+      addon_cancel_pending_on_parent_close: manual(
+        `Immediately cancels any resting Slot 2 LIMIT order (P2 short) if Slot 1 closes before it fills.`,
+        `Prevents a pending Slot 2 LIMIT order from blocking a new Slot 1 signal or filling as an orphaned position after Slot 1 exits.`,
+        `Recommended ON.`
       )
     };
 
@@ -1754,6 +1824,15 @@
       return name.startsWith(`profile${profile}_`) || shared.has(name);
     };
 
+    const addonInlineHints = {
+      enabled: 'Master switch for Slot 2 add-ons on this pair/profile. Turn ON and click Save — all other defaults are already verified.',
+      min_h4_adx: 'Minimum completed H4 ADX(14) required to open Slot 2. Keep at 25.0 (verified round threshold).',
+      size_ratio: 'Slot 2 size as a fraction of Slot 1 units (0.5 = 500u when Slot 1 is 1,000u).',
+      exit_scale_ratio: 'Slot 2 exit threshold multiplier. Keep equal to Size Ratio (0.5) so 3R/profit milestones match Slot 1 distance.',
+      strict_child_close_with_parent: 'Recommended ON: automatically closes Slot 2 if Slot 1 exits, preventing orphaned trades.',
+      cancel_pending_on_parent_close: 'Recommended ON: cancels any resting Slot 2 LIMIT order if Slot 1 exits before it fills.'
+    };
+
     const parameterInput = (group, name, value, category) => {
       const label = document.createElement('label');
       if (category) label.dataset.category = category;
@@ -1784,7 +1863,15 @@
         }
       });
       info.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openParameterHelp(group, name, input); });
-      labelRow.append(labelText, info); label.append(labelRow, input); return label;
+      labelRow.append(labelText, info);
+      label.append(labelRow, input);
+      if (group === 'addon' && addonInlineHints[name]) {
+        const hint = document.createElement('span');
+        hint.style.cssText = 'display:block;font-size:11px;line-height:1.35;color:var(--muted);margin-top:4px;font-weight:400;';
+        hint.textContent = addonInlineHints[name];
+        label.appendChild(hint);
+      }
+      return label;
     };
 
     const PARAMETER_GROUPS = [
@@ -1793,6 +1880,12 @@
         name: 'Risk & Sizing',
         icon: '🎯',
         description: 'Position size, portfolio threshold multiplier, initial protective stop distances, and initial targets.'
+      },
+      {
+        id: 'addon_slot2',
+        name: 'Add-On (Slot 2)',
+        icon: '➕',
+        description: 'Strict-Child Slot 2 conditional same-direction pyramid (default OFF). Requires active Slot 1, no pending order, and H4 ADX >= threshold.'
       },
       {
         id: 'entry_signals',
@@ -1827,6 +1920,7 @@
     ];
 
     const getParameterCategory = (group, name) => {
+      if (group === 'addon') return 'addon_slot2';
       if (group === 'base') return 'risk_sizing';
       if (group === 'entries') {
         if (name === 'stop_atr_multiple' || name.includes('minimum_stop_distance') || name.includes('target_price_distance')) {
@@ -1998,6 +2092,22 @@
             .forEach(([parameter, value]) => allParams.push({group: 'entries', name: parameter, value}));
           Object.entries(stored.parameters.exits)
             .forEach(([parameter, value]) => allParams.push({group: 'exits', name: parameter, value}));
+          if (stored.parameters.addon) {
+            const addonOrder = [
+              'enabled',
+              'min_h4_adx',
+              'size_ratio',
+              'exit_scale_ratio',
+              'strict_child_close_with_parent',
+              'cancel_pending_on_parent_close'
+            ];
+            Object.entries(stored.parameters.addon)
+              .sort((a, b) => {
+                const ia = addonOrder.indexOf(a[0]), ib = addonOrder.indexOf(b[0]);
+                return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+              })
+              .forEach(([parameter, value]) => allParams.push({group: 'addon', name: parameter, value}));
+          }
 
           allParams.forEach(p => {
             p.category = getParameterCategory(p.group, p.name);
@@ -2027,7 +2137,16 @@
 
             const banner = document.createElement('div');
             banner.className = 'param-group-banner';
-            banner.innerHTML = `<span><strong>${grp.icon} ${grp.name}:</strong> ${grp.description}</span>`;
+            if (grp.id === 'addon_slot2') {
+              const baseUnits = Number(stored.parameters.units || 1000);
+              const baseScale = Number(stored.parameters.exit_threshold_scale || 1.0);
+              const addonCfg = stored.parameters.addon || {};
+              const s2Units = Math.round(baseUnits * Number(addonCfg.size_ratio ?? 0.5));
+              const s2Scale = (baseScale * Number(addonCfg.exit_scale_ratio ?? 0.5)).toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+              banner.innerHTML = `<span><strong>${grp.icon} ${grp.name}:</strong> ${grp.description}<br><span style="color:var(--muted);font-size:11px"><strong>How to use:</strong> Simply check <em>Enabled</em> and click <em>Save pair parameters</em> — all other defaults are pre-tuned. Effective Slot 2: <strong>${s2Units.toLocaleString()} units</strong> · <strong>${s2Scale}× exit scale</strong> · <strong>H4 ADX ≥ ${Number(addonCfg.min_h4_adx ?? 25)}</strong> · closes/cancels with Slot 1.</span></span>`;
+            } else {
+              banner.innerHTML = `<span><strong>${grp.icon} ${grp.name}:</strong> ${grp.description}</span>`;
+            }
             panel.appendChild(banner);
 
             const grid = document.createElement('div');
@@ -2035,7 +2154,7 @@
 
             const grpParams = allParams.filter(p => p.category === grp.id);
 
-            if (grp.id === 'risk_sizing') {
+            if (grp.id === 'risk_sizing' || grp.id === 'addon_slot2') {
               grpParams.forEach(p => grid.appendChild(parameterInput(p.group, p.name, p.value, grp.id)));
             } else if (grp.id === 'profit_ladder') {
               const ladderOrder = [
@@ -2205,7 +2324,7 @@
           save.addEventListener('click', async () => {
             save.disabled = true;
             try {
-              const parameters = {entries:{}, exits:{}};
+              const parameters = {entries:{}, exits:{}, addon:{}};
               editor.querySelectorAll('input[data-group]').forEach(input => {
                 let value;
                 if (input.dataset.valueType === 'json') value = JSON.parse(input.value);

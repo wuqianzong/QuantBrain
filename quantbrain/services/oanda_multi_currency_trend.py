@@ -43,6 +43,7 @@ class OandaMultiCurrencyTrendTrader:
                     "exit_threshold_scale": pair.exit_scale_for_profile(profile),
                     "entries": asdict(pair.entries),
                     "exits": asdict(pair.exits),
+                    "addon": asdict(pair.addon_for_profile(profile)),
                 }
                 for profile in (1, 2)
             }
@@ -116,11 +117,13 @@ class OandaMultiCurrencyTrendTrader:
                     "exit_threshold_scale": float(parameters["exit_threshold_scale"]),
                     "entries": dict(parameters["entries"]),
                     "exits": dict(parameters["exits"]),
+                    "addon": dict(parameters.get("addon", {})),
                 }
                 self.traders[instrument].configure_profile_parameters(
                     profile,
                     entry_parameters=parameters["entries"],
                     exit_parameters=parameters["exits"],
+                    addon_parameters=parameters.get("addon"),
                 )
 
     def run_once(self) -> Mapping[str, Any]:

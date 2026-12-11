@@ -305,6 +305,7 @@ class OandaPerformanceMonitor:
                 "order_id": transaction.get("orderID"),
                 "instrument": instrument,
                 "profile": profile,
+                "slot": _slot_from_client_order_id(entry_client_order_id),
                 "strategy_id": strategy_id,
                 "strategy_transaction": profile in {1, 2},
                 "control_revision": control_revision,
@@ -551,6 +552,12 @@ def _profile_from_client_order_id(value: Any) -> int | None:
         return None
     match = re.search(r"(?:^|-)p([12])(?:-|$)", value.lower())
     return int(match.group(1)) if match else None
+
+
+def _slot_from_client_order_id(value: Any) -> int:
+    if isinstance(value, str) and "-s2-" in value.lower():
+        return 2
+    return 1
 
 
 def _profile_from_trade(trade: Mapping[str, Any]) -> int | None:

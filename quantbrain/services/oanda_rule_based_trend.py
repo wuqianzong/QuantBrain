@@ -44,7 +44,10 @@ from quantbrain.strategies.rule_based_trend_exits import (
     SellProfitTrack,
     UptrendExitFamily,
 )
-from quantbrain.strategies.rule_based_trend_presets import RuleBasedPairParameters
+from quantbrain.strategies.rule_based_trend_presets import (
+    RuleBasedAddonConfig,
+    RuleBasedPairParameters,
+)
 
 
 LOGGER = logging.getLogger("quantbrain.oanda_rule_based_trend")
@@ -139,10 +142,12 @@ class RuleBasedStateStore:
                 "macd_cross": {"M5": MacdCross.UNCERTAIN.value, "M15": MacdCross.UNCERTAIN.value},
                 "trades": {},
                 "last_exit_h4_bar": {},
+                "slot2_last_activity_h4_bar": {},
             }
         payload = json.loads(self.path.read_text(encoding="utf-8"))
         if payload.get("schema_version") != STATE_VERSION:
             raise ValueError("unsupported rule-based state schema")
+        payload.setdefault("slot2_last_activity_h4_bar", {})
         return payload
 
     def save(self, payload: Mapping[str, Any]) -> None:
@@ -183,6 +188,10 @@ class OandaRuleBasedTrendTrader:
             1: self.parameters.exits,
             2: self.parameters.exits,
         }
+        self.addon_configs = {
+            1: self.parameters.profile_1_addon,
+            2: self.parameters.profile_2_addon,
+        }
         self.uptrend_exit = UptrendExitFamily()
         self.downtrend_exit = DowntrendExitFamily()
         self.store = RuleBasedStateStore(self.settings.state_path)
@@ -195,6 +204,7 @@ class OandaRuleBasedTrendTrader:
         *,
         entry_parameters: Mapping[str, Any],
         exit_parameters: Mapping[str, Any],
+        addon_parameters: Mapping[str, Any] | None = None,
     ) -> None:
         if profile not in {1, 2}:
             raise ValueError("profile must be 1 or 2")
@@ -202,6 +212,8 @@ class OandaRuleBasedTrendTrader:
         exit_config = RuleBasedExitConfig(**exit_parameters)
         self.entry_engines[profile] = RuleBasedTrendEntries(entry_config)
         self.exit_configs[profile] = exit_config
+        if addon_parameters is not None:
+            self.addon_configs[profile] = RuleBasedAddonConfig(**addon_parameters)
 
     def apply_profile_controls(
         self,
@@ -260,12 +272,19 @@ class OandaRuleBasedTrendTrader:
 
         open_trades = self.broker.get_open_trades()
         pending_orders = self.broker.get_pending_orders()
+        h4_bar = market["frequency_h4_bar"]
         disabled_actions = self._cancel_disabled_pending_orders(pending_orders)
         actions.extend(disabled_actions)
         cancelled_ids = {item["order_id"] for item in disabled_actions}
         pending_orders = [
             item for item in pending_orders if str(item.get("id")) not in cancelled_ids
         ]
+        orphan_actions, open_trades, pending_orders, orphan_changed = self._reconcile_orphan_slot2(
+            state, open_trades, pending_orders, h4_bar
+        )
+        actions.extend(orphan_actions)
+        state_changed = state_changed or orphan_changed
+
         exit_checks: list[dict[str, Any]] = []
         if evaluate_strategy:
             conversion = self._usd_to_home_conversion()
@@ -274,6 +293,28 @@ class OandaRuleBasedTrendTrader:
             )
             actions.extend(exit_actions)
             state_changed = state_changed or exits_changed
+            closed_trade_ids = {
+                str(item["trade_id"])
+                for item in exit_actions
+                if item.get("kind") == "EXIT_CLOSE" and item.get("trade_id") is not None
+            }
+            closed_slot1_ids = {
+                str(item["trade_id"])
+                for item in exit_actions
+                if item.get("kind") == "EXIT_CLOSE"
+                and item.get("trade_id") is not None
+                and int(item.get("slot", 1)) == 1
+            }
+            if closed_trade_ids:
+                open_trades = [
+                    item for item in open_trades if str(item.get("id")) not in closed_trade_ids
+                ]
+            if closed_slot1_ids:
+                post_orphan_actions, open_trades, pending_orders, post_changed = (
+                    self._reconcile_orphan_slot2(state, open_trades, pending_orders, h4_bar)
+                )
+                actions.extend(post_orphan_actions)
+                state_changed = state_changed or post_changed
 
         context = RuleBasedTrendContext(
             trade=market["M5"],
@@ -285,7 +326,7 @@ class OandaRuleBasedTrendTrader:
             compared_macd_cross=MacdCross(state["macd_cross"]["M15"]),
         )
         quote = market["quote"]
-        h4_bar = market["frequency_h4_bar"]
+        h4_adx = float(market["H4"]["adx_main"][-1])
         for profile, evaluator in (
             (1, self.entry_engines[1].profile1),
             (2, self.entry_engines[2].profile2),
@@ -302,26 +343,37 @@ class OandaRuleBasedTrendTrader:
             if decision is None:
                 entry_results[key] = {"status": "CRITERIA_NOT_MET"}
                 continue
-            if self._frequency_blocked(decision, h4_bar, open_trades, pending_orders, state):
+            slot, parent_trade_id, block_reason = self._resolve_entry_slot(
+                decision, h4_bar, h4_adx, open_trades, pending_orders, state
+            )
+            if block_reason is not None:
                 entry_results[key] = {
                     "status": "ENTRY_BLOCKED",
-                    "reason": "frequency_or_existing_exposure_safeguard",
+                    "reason": block_reason,
                     "side": decision.side.value,
                 }
                 continue
-            action = self._submit_entry(decision, h4_bar)
+            action = self._submit_entry(
+                decision, h4_bar, slot=slot, parent_trade_id=parent_trade_id
+            )
             actions.append(action)
             if action.get("execution_block_reason"):
                 entry_results[key] = {
                     "status": "ENTRY_BLOCKED",
                     "reason": action["execution_block_reason"],
                     "side": decision.side.value,
+                    "slot": slot,
                 }
                 continue
+            if not action.get("dry_run", False):
+                state["slot2_last_activity_h4_bar"][str(decision.legacy_magic)] = h4_bar
+                state_changed = True
             entry_results[key] = {
                 "status": "ENTRY_ACTION_CREATED",
                 "side": decision.side.value,
                 "order_type": decision.order_type.value,
+                "slot": slot,
+                "parent_trade_id": parent_trade_id,
                 "dry_run": bool(action.get("dry_run", False)),
                 "accepted": action.get("accepted"),
             }
@@ -445,6 +497,124 @@ class OandaRuleBasedTrendTrader:
             ],
         }
 
+    def _reconcile_orphan_slot2(
+        self,
+        state: dict[str, Any],
+        open_trades: Sequence[Mapping[str, Any]],
+        pending_orders: Sequence[Mapping[str, Any]],
+        h4_bar: str,
+    ) -> tuple[list[dict[str, Any]], list[Mapping[str, Any]], list[Mapping[str, Any]], bool]:
+        """Enforce strict-child lifecycle: close orphaned Slot 2 trades and cancel orphaned Slot 2 pending orders."""
+        actions: list[dict[str, Any]] = []
+        changed = False
+        slot1_ids: set[str] = set()
+        for trade in open_trades:
+            if not self._is_current_instrument(trade):
+                continue
+            identity = _trade_identity(trade)
+            if identity is not None and _trade_slot(trade) == 1:
+                slot1_ids.add(identity[0])
+
+        remaining_trades: list[Mapping[str, Any]] = []
+        for trade in open_trades:
+            if not self._is_current_instrument(trade):
+                remaining_trades.append(trade)
+                continue
+            identity = _trade_identity(trade)
+            if identity is None or _trade_slot(trade) != 2:
+                remaining_trades.append(trade)
+                continue
+            trade_id, magic = identity
+            profile = _profile_for_magic(magic)
+            if profile is None or not self.addon_configs[profile].strict_child_close_with_parent:
+                remaining_trades.append(trade)
+                continue
+            parent_id = _trade_parent_id(trade) or state["trades"].get(trade_id, {}).get("parent_trade_id")
+            if slot1_ids and (parent_id is None or parent_id in slot1_ids):
+                remaining_trades.append(trade)
+                continue
+            action = {
+                "kind": "EXIT_CLOSE",
+                "trade_id": trade_id,
+                "instrument": self.settings.instrument,
+                "profile": profile,
+                "slot": 2,
+                "parent_trade_id": parent_id,
+                "reason": "parent_slot1_closed",
+                "stop_loss": None,
+                "take_profit": None,
+            }
+            if self.broker.config.allow_order_submission:
+                self.broker.close_trade(trade_id)
+                state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
+                state["trades"].pop(trade_id, None)
+                changed = True
+            else:
+                action["dry_run"] = True
+            log_event(
+                LOGGER,
+                logging.INFO,
+                "exit_management.action",
+                trade_id=trade_id,
+                magic=magic,
+                profile=profile,
+                slot=2,
+                parent_trade_id=parent_id,
+                instrument=self.settings.instrument,
+                kind="EXIT_CLOSE",
+                reason="parent_slot1_closed",
+                dry_run=bool(action.get("dry_run", False)),
+            )
+            actions.append(action)
+
+        remaining_orders: list[Mapping[str, Any]] = []
+        for order in pending_orders:
+            if not self._is_current_instrument(order):
+                remaining_orders.append(order)
+                continue
+            identity = _trade_identity(order)
+            if identity is None or _trade_slot(order) != 2:
+                remaining_orders.append(order)
+                continue
+            order_id, magic = identity
+            profile = _profile_for_magic(magic)
+            if profile is None or not self.addon_configs[profile].cancel_pending_on_parent_close:
+                remaining_orders.append(order)
+                continue
+            parent_id = _trade_parent_id(order)
+            if slot1_ids and (parent_id is None or parent_id in slot1_ids):
+                remaining_orders.append(order)
+                continue
+            action = {
+                "kind": "PENDING_CANCEL",
+                "order_id": order_id,
+                "profile": profile,
+                "slot": 2,
+                "parent_trade_id": parent_id,
+                "instrument": self.settings.instrument,
+                "reason": "parent_slot1_closed",
+            }
+            if self.broker.config.allow_order_submission:
+                self.broker.cancel_order(order_id)
+                action["cancelled"] = True
+            else:
+                action["dry_run"] = True
+            log_event(
+                LOGGER,
+                logging.INFO,
+                "exit_management.pending_cancel",
+                order_id=order_id,
+                magic=magic,
+                profile=profile,
+                slot=2,
+                parent_trade_id=parent_id,
+                reason="parent_slot1_closed",
+                dry_run=bool(action.get("dry_run", False)),
+            )
+            actions.append(action)
+
+        return actions, remaining_trades, remaining_orders, changed
+
     def _manage_exits(
         self,
         state: dict[str, Any],
@@ -456,22 +626,83 @@ class OandaRuleBasedTrendTrader:
         checks: list[dict[str, Any]] = []
         changed = False
         active_ids: set[str] = set()
+        closed_slot1_ids: set[str] = set()
         quote: Quote = market["quote"]
-        for trade in open_trades:
+        h4_bar = market.get("frequency_h4_bar", market["H4"]["candles"][-1]["time"])
+        ordered_trades = sorted(open_trades, key=lambda item: _trade_slot(item))
+        for trade in ordered_trades:
             if not self._is_current_instrument(trade):
                 continue
             identity = _trade_identity(trade)
             if identity is None:
                 continue
             trade_id, magic = identity
+            profile = _profile_for_magic(magic)
+            if profile is None:
+                continue
+            slot = _trade_slot(trade)
+            parent_id = _trade_parent_id(trade)
             active_ids.add(trade_id)
             if trade_id not in state["trades"]:
-                state["trades"][trade_id] = {"legacy_magic": magic, "max_profit": 0.0, "max_loss": 0.0}
+                addon_cfg = self.addon_configs[profile]
+                state["trades"][trade_id] = {
+                    "legacy_magic": magic,
+                    "max_profit": 0.0,
+                    "max_loss": 0.0,
+                    "slot": slot,
+                    "parent_trade_id": parent_id,
+                    "exit_scale_ratio": addon_cfg.exit_scale_ratio if slot == 2 else 1.0,
+                }
                 changed = True
             stored = state["trades"][trade_id]
+            stored.setdefault("slot", slot)
+            stored.setdefault("parent_trade_id", parent_id)
+            if slot == 2:
+                stored.setdefault("exit_scale_ratio", self.addon_configs[profile].exit_scale_ratio)
+            else:
+                stored.setdefault("exit_scale_ratio", 1.0)
             current_units = float(trade.get("currentUnits", 0.0))
             side = OrderSide.BUY if current_units > 0 else OrderSide.SELL
             profit_home = float(trade.get("unrealizedPL", 0.0))
+            if (
+                slot == 2
+                and self.addon_configs[profile].strict_child_close_with_parent
+                and closed_slot1_ids
+                and (stored.get("parent_trade_id") is None or stored.get("parent_trade_id") in closed_slot1_ids)
+            ):
+                action = {
+                    "kind": "EXIT_CLOSE",
+                    "trade_id": trade_id,
+                    "instrument": self.settings.instrument,
+                    "profile": profile,
+                    "slot": 2,
+                    "parent_trade_id": stored.get("parent_trade_id"),
+                    "reason": "parent_slot1_closed",
+                    "stop_loss": None,
+                    "take_profit": None,
+                }
+                if self.broker.config.allow_order_submission:
+                    self.broker.close_trade(trade_id)
+                    state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
+                    changed = True
+                else:
+                    action["dry_run"] = True
+                actions.append(action)
+                checks.append(
+                    {
+                        "trade_id": trade_id,
+                        "instrument": self.settings.instrument,
+                        "profile": profile,
+                        "slot": 2,
+                        "side": side.value,
+                        "status": "EXIT_CLOSE",
+                        "reason": "parent_slot1_closed",
+                        "unrealized_profit": profit_home,
+                        "stop_loss": None,
+                        "take_profit": None,
+                    }
+                )
+                continue
             gain_conversion, loss_conversion = usd_to_home
             profit_usd = profit_home / (gain_conversion if profit_home >= 0 else loss_conversion)
             position = ManagedPosition(
@@ -489,15 +720,13 @@ class OandaRuleBasedTrendTrader:
                     market.get("h4_clock_candles", market["H4"]["candles"]),
                 ),
             )
-            profile = _profile_for_magic(magic)
-            if profile is None:
-                continue
+            exit_scale_ratio = float(stored.get("exit_scale_ratio", 1.0))
             context = ExitFamilyContext(
                 market["M5"],
                 market["M15"],
                 market[market["scope"]],
                 market["H4"],
-                self.settings.exit_scale_for_profile(profile),
+                self.settings.exit_scale_for_profile(profile) * exit_scale_ratio,
                 config=self.exit_configs[profile],
             )
             if profile == 1:
@@ -549,6 +778,7 @@ class OandaRuleBasedTrendTrader:
                 "kind": "EXIT_CLOSE" if decision.close_immediately else "EXIT_REPLACE",
                 "trade_id": trade_id,
                 "instrument": self.settings.instrument,
+                "slot": slot,
                 "reason": decision.reason,
                 "stop_loss": rounded_stop,
                 "take_profit": rounded_target,
@@ -556,9 +786,13 @@ class OandaRuleBasedTrendTrader:
             if self.broker.config.allow_order_submission:
                 if decision.close_immediately:
                     self.broker.close_trade(trade_id)
-                    state["last_exit_h4_bar"][str(magic)] = market.get(
-                        "frequency_h4_bar", market["H4"]["candles"][-1]["time"]
-                    )
+                    if slot == 2:
+                        state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
+                    else:
+                        state["last_exit_h4_bar"][str(magic)] = h4_bar
+                        state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
+                        closed_slot1_ids.add(trade_id)
+                    changed = True
                 else:
                     self.broker.replace_trade_orders(
                         trade_id,
@@ -567,6 +801,8 @@ class OandaRuleBasedTrendTrader:
                     )
             else:
                 action["dry_run"] = True
+                if decision.close_immediately and slot == 1:
+                    closed_slot1_ids.add(trade_id)
             log_event(
                 LOGGER,
                 logging.INFO,
@@ -601,13 +837,76 @@ class OandaRuleBasedTrendTrader:
             )
         stale = set(state["trades"]) - active_ids
         for trade_id in stale:
-            magic = int(state["trades"][trade_id]["legacy_magic"])
-            state["last_exit_h4_bar"][str(magic)] = market.get(
-                "frequency_h4_bar", market["H4"]["candles"][-1]["time"]
-            )
+            stored_stale = state["trades"][trade_id]
+            magic = int(stored_stale["legacy_magic"])
+            stale_slot = int(stored_stale.get("slot", 1))
+            if stale_slot == 2:
+                state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
+            else:
+                state["last_exit_h4_bar"][str(magic)] = h4_bar
+                state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
             del state["trades"][trade_id]
             changed = True
         return actions, checks, changed
+
+    def _resolve_entry_slot(
+        self,
+        decision: RuleBasedEntryDecision,
+        h4_bar: str,
+        h4_adx: float,
+        trades: Sequence[Mapping[str, Any]],
+        orders: Sequence[Mapping[str, Any]],
+        state: Mapping[str, Any],
+    ) -> tuple[int, str | None, str | None]:
+        """Return (slot, parent_trade_id, block_reason) for a candidate entry."""
+        magic = decision.legacy_magic
+        inst_trades: list[tuple[str, int, int, Mapping[str, Any]]] = []
+        inst_orders: list[tuple[str, int, int, Mapping[str, Any]]] = []
+        for item in trades:
+            if not self._is_current_instrument(item):
+                continue
+            identity = _trade_identity(item)
+            if identity is not None:
+                inst_trades.append((identity[0], identity[1], _trade_slot(item), item))
+        for item in orders:
+            if not self._is_current_instrument(item):
+                continue
+            identity = _trade_identity(item)
+            if identity is not None:
+                inst_orders.append((identity[0], identity[1], _trade_slot(item), item))
+
+        # No open trades and no pending orders -> standard Slot 1 evaluation
+        if not inst_trades and not inst_orders:
+            if state["last_exit_h4_bar"].get(str(magic)) == h4_bar:
+                return 1, None, "frequency_or_existing_exposure_safeguard"
+            return 1, None, None
+
+        # Pending order already exists -> never open another order
+        if inst_orders:
+            return 1, None, "frequency_or_existing_exposure_safeguard"
+
+        # Exactly one open Slot 1 trade and no Slot 2 -> check conditional same-direction add-on
+        slot1_trades = [t for t in inst_trades if t[2] == 1]
+        slot2_trades = [t for t in inst_trades if t[2] == 2]
+        addon = self.addon_configs[decision.profile]
+        if len(slot1_trades) == 1 and not slot2_trades and addon.enabled:
+            parent_id, parent_magic, _, parent_trade = slot1_trades[0]
+            parent_profile = _profile_for_magic(parent_magic)
+            if parent_profile != decision.profile:
+                return 2, None, "frequency_or_existing_exposure_safeguard"
+            if h4_adx < addon.min_h4_adx:
+                return 2, None, "addon_adx_below_threshold"
+            if state.get("slot2_last_activity_h4_bar", {}).get(str(magic)) == h4_bar:
+                return 2, None, "frequency_or_existing_exposure_safeguard"
+            parent_open_time = str(parent_trade.get("openTime", ""))
+            if parent_open_time >= h4_bar:
+                return 2, None, "frequency_or_existing_exposure_safeguard"
+            return 2, parent_id, None
+
+        # Fallback to existing hedging-aware safeguard when addon is disabled or max slots reached
+        if self._frequency_blocked(decision, h4_bar, trades, orders, state):
+            return 1, None, "frequency_or_existing_exposure_safeguard"
+        return 1, None, None
 
     def _frequency_blocked(
         self,
@@ -632,29 +931,48 @@ class OandaRuleBasedTrendTrader:
                     return True
         return False
 
-    def _submit_entry(self, decision: RuleBasedEntryDecision, h4_bar: str) -> dict[str, Any]:
+    def _submit_entry(
+        self,
+        decision: RuleBasedEntryDecision,
+        h4_bar: str,
+        *,
+        slot: int = 1,
+        parent_trade_id: str | None = None,
+    ) -> dict[str, Any]:
         stamp = re.sub(r"[^0-9]", "", h4_bar)[:12]
         namespace = ""
         if self.settings.namespace_instrument_client_ids:
             namespace = f"-{self.settings.instrument.lower().replace('_', '')}"
-        client_id = f"qb-rbt{namespace}-p{decision.profile}-{stamp}"
+        slot_tag = f"-s{slot}" if slot != 1 else ""
+        client_id = f"qb-rbt{namespace}-p{decision.profile}{slot_tag}-{stamp}"
         expires = datetime.now(timezone.utc) + timedelta(minutes=decision.expiration_minutes)
+        base_units = self.settings.units_for_profile(decision.profile)
+        units = base_units * self.addon_configs[decision.profile].size_ratio if slot == 2 else base_units
+        metadata: dict[str, Any] = {
+            "legacy_magic": decision.legacy_magic,
+            "profile": decision.profile,
+            "slot": slot,
+        }
+        if parent_trade_id is not None:
+            metadata["parent_trade_id"] = parent_trade_id
         intent = OrderIntent(
             strategy_id=STRATEGY_TAGS[decision.profile],
             instrument=self.settings.instrument,
             side=decision.side,
-            units=self.settings.units_for_profile(decision.profile),
+            units=units,
             stop_loss=self._round_price(decision.stop_loss),
             take_profit=self._round_price(decision.take_profit),
             client_order_id=client_id,
             order_type=OrderType(decision.order_type.value),
             price=self._round_price(decision.entry_price) if decision.order_type.value == "LIMIT" else None,
             gtd_time=expires.isoformat().replace("+00:00", "Z") if decision.order_type.value == "LIMIT" else None,
-            metadata={"legacy_magic": decision.legacy_magic, "profile": decision.profile},
+            metadata=metadata,
         )
         action = {
             "kind": "ENTRY",
             "profile": decision.profile,
+            "slot": slot,
+            "parent_trade_id": parent_trade_id,
             "instrument": self.settings.instrument,
             "side": decision.side.value,
             "order_type": decision.order_type.value,
@@ -743,6 +1061,29 @@ def _trade_identity(item: Mapping[str, Any]) -> tuple[str, int] | None:
     if identifier is None or magic is None or _profile_for_magic(magic) is None:
         return None
     return str(identifier), int(magic)
+
+
+def _trade_slot(item: Mapping[str, Any]) -> int:
+    extensions = item.get("clientExtensions", {})
+    if not isinstance(extensions, Mapping):
+        return 1
+    comment = str(extensions.get("comment", ""))
+    match = re.search(r"(?:^|\|)s=(\d+)(?:\||$)", comment)
+    if match:
+        return int(match.group(1))
+    client_id = str(extensions.get("id", ""))
+    if "-s2-" in client_id:
+        return 2
+    return 1
+
+
+def _trade_parent_id(item: Mapping[str, Any]) -> str | None:
+    extensions = item.get("clientExtensions", {})
+    if not isinstance(extensions, Mapping):
+        return None
+    comment = str(extensions.get("comment", ""))
+    match = re.search(r"(?:^|\|)parent=([^|]+)(?:\||$)", comment)
+    return match.group(1) if match else None
 
 
 def _profile_for_magic(magic: int | str) -> int | None:

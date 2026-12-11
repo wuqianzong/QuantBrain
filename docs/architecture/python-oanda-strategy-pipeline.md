@@ -34,8 +34,8 @@ strategies still consume OANDA data and must be evaluated on OANDA execution.
 
 | Family | Python entry | Exit policy | Console | Can reach OANDA orders? | Current role |
 |---|---|---|---|---|---|
-| Profile 1 | `RuleBasedTrendEntries.profile1()` | `UptrendExitFamily` (`73834`) | Yes | Yes, practice only when both switches are on | Migrated rule strategy under practice observation |
-| Profile 2 | `RuleBasedTrendEntries.profile2()` | `DowntrendExitFamily` (`63834`) | Yes | Yes, practice only when both switches are on | Migrated rule strategy under practice observation |
+| Profile 1 | `RuleBasedTrendEntries.profile1()` | `UptrendExitFamily` (`73834`) | Yes | Yes, when switches are on | Migrated rule strategy (supports optional Strict-Child Slot 2 add-on via `RuleBasedAddonConfig`) |
+| Profile 2 | `RuleBasedTrendEntries.profile2()` | `DowntrendExitFamily` (`63834`) | Yes | Yes, when switches are on | Migrated rule strategy (supports optional Strict-Child Slot 2 add-on via `RuleBasedAddonConfig`) |
 | Profile 5 H1 | `Profile5QuantBrainStrategy` plus model inference | Fixed 1.5-ATR stop, 2-ATR target in current direct path | No | Code path exists, but no approved OANDA model is registered | Rejected research/runtime scaffold; do not activate |
 | Profile 5 H3 | Frozen H3 Bollinger breakout in `oanda_h3_shadow.py` | 1.5-ATR stop plus uncapped 0.5-ATR RSI checkpoints | Yes | No; the service has no order mutation path | Orderless forward research collector |
 | P1/P2 exits reused by P5 | Not applicable | Proposed statistical hand-off to `73834`/`63834` families | No | No | Future experiment, not implemented |

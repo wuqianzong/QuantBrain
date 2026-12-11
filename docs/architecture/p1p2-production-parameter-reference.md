@@ -1,6 +1,6 @@
 # P1/P2 production parameter reference
 
-This document defines every parameter stored in `config/p1p2_pairs.production.json` and records the production values for EUR/USD and USD/JPY. It is the human-readable companion to the JSON source of truth. Values were synchronized on 2026-09-28.
+This document defines every parameter stored in `config/p1p2_pairs.production.json` and records the production values for EUR/USD and USD/JPY. It is the human-readable companion to the JSON source of truth. Values were synchronized on 2026-09-28 (Slot 2 add-on parameters added on 2026-12-11).
 
 ## How to use this reference
 
@@ -115,6 +115,23 @@ Profit multiples in this section are multiplied by the pair/profile `exit_thresh
 | `ibb_extreme_score` | P1 and P2 exit | Defines the indicator Bollinger Band score considered an extreme price condition. | Increasing it waits for a rarer, larger extension. Decreasing it makes extreme-condition exits more sensitive. Example: At 3.5, a score of 3.8 is extreme while 3.1 is not. | `3.5` | `3.5` |
 | `tbw_average_split` | P1 and P2 exit | Sets the TBW average boundary used to separate lower and higher trend-bandwidth regimes. | Increasing it keeps more observations in the lower-TBW branch. Decreasing it classifies more observations as high TBW. Example: At 5, a TBW average of 4.2 uses the lower branch and 6.0 uses the higher branch. | `5` | `5` |
 | `processed_extrema_groups` | P1 and P2 exit | Sets how many recent processed swing-high or swing-low groups the exit engine uses to place protective levels. | Increasing it considers more historical extrema and can produce more conservative stops. Decreasing it focuses on the newest structure. Example: At 2, the engine considers the two most recent qualifying extrema groups. | `2` | `2` |
+
+## Add-On (Slot 2) parameters
+
+Per-pair, per-profile configuration for the **Strict-Child Slot 2 conditional same-direction add-on** (`RuleBasedAddonConfig`, managed under `pair_profiles[instrument][profile_id].parameters.addon` in `strategy_control.json`, schema v8). Full research, backtest verification, and audit details are in [p1p2-cond-adx-addon-strategy.md](p1p2-cond-adx-addon-strategy.md).
+
+- **How it works**: While `Slot 1` is open and no pending `LIMIT` order exists, a subsequent same-direction P1/P2 signal on a later completed H4 bar with `H4 ADX(14) >= min_h4_adx` opens a `Slot 2` child trade (`size_ratio × Slot 1 units`, `exit_scale_ratio × base exit_threshold_scale`), tagged with `-s2-` in `client_order_id` and `|s=2|parent=<slot1_id>` in OANDA `clientExtensions.comment`.
+- **Slot 1 invariance**: With both strict-child switches enabled, `Slot 2` never outlives `Slot 1` and never modifies `Slot 1`'s H4 cooldown (`last_exit_h4_bar`).
+- **Default rollout state**: `false` in production defaults (Live); enabled on Demo `EUR_USD` & `USD_JPY` P1/P2 for forward verification.
+
+| Parameter | Applies to | Definition and usage | Effect and example | EUR/USD | USD/JPY |
+|---|---|---|---|---:|---:|
+| `enabled` | P1 / P2 add-on | Master switch for Slot 2 conditional add-ons on this pair and profile. | Turning ON permits one same-direction child add-on while Slot 1 is open and H4 ADX qualifies. Turning OFF blocks new Slot 2 entries without affecting Slot 1. | `false` (default) / `true` (Demo) | `false` (default) / `true` (Demo) |
+| `min_h4_adx` | P1 / P2 add-on | Minimum latest completed `H4 ADX(14)` required to open Slot 2. | Higher values restrict add-ons to stronger trends and reduce whipsaw losses; lower values admit more add-ons with higher drawdown. Verified round threshold is `25.0`. | `25.0` | `25.0` |
+| `size_ratio` | P1 / P2 add-on | Fraction of Slot 1 order units submitted for Slot 2 (`(0, 1]`). | At `0.5` with `1,000` Slot 1 units, Slot 2 opens `500` units (`1,500` total while both are open). | `0.5` (`500u`) | `0.5` (`500u`) |
+| `exit_scale_ratio` | P1 / P2 add-on | Multiplier applied to `exit_threshold_scale` for Slot 2 dynamic exits (`(0, 1]`). | Keep equal to `size_ratio` so Slot 2's profit-ladder milestones (e.g., 3R activation) match Slot 1's price/ATR distance. | `0.5` (`0.50×`) | `0.5` (P1 `0.375×`, P2 `0.50×`) |
+| `strict_child_close_with_parent` | P1 / P2 add-on | Immediately market-closes an open Slot 2 whenever Slot 1 closes (SL, TP, or dynamic exit), including orphan recovery on restart. | Prevents orphaned 500u Slot 2 trades from lingering after Slot 1 exits or blocking opposite-direction Slot 1 signals on non-hedging accounts. Keep `true`. | `true` | `true` |
+| `cancel_pending_on_parent_close` | P1 / P2 add-on | Immediately cancels any resting Slot 2 GTD `LIMIT` order (P2 short) if Slot 1 exits before it fills. | Prevents a stale Slot 2 limit order from blocking a fresh Slot 1 signal or filling as an orphan after Slot 1 closes. Keep `true`. | `true` | `true` |
 
 ## Indicator and snapshot parameters
 
