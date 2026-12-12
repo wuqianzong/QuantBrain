@@ -293,6 +293,81 @@ class StrictChildAddonTests(unittest.TestCase):
             self.assertEqual(state["last_exit_h4_bar"], {})
             self.assertEqual(state["slot2_last_activity_h4_bar"]["73834"], h4_bar)
 
+    def test_hedging_enabled_blocks_third_trade_and_opposite_hedge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            broker = _DummyBroker(allow_orders=True, hedging=True)
+            settings = RuleBasedOandaSettings(
+                instrument="EUR_USD",
+                units=1000.0,
+                state_path=Path(tmp) / "state.json",
+            )
+            params = RuleBasedPairParameters(
+                instrument="EUR_USD",
+                profile_1_addon=RuleBasedAddonConfig(enabled=True),
+                profile_2_addon=RuleBasedAddonConfig(enabled=False),
+            )
+            trader = OandaRuleBasedTrendTrader(broker, settings, params)
+            state = trader.store.load()
+
+            slot1_trade = {
+                "id": "T100",
+                "instrument": "EUR_USD",
+                "currentUnits": "1000",
+                "openTime": "2026-12-10T02:00:00.123456789Z",
+                "clientExtensions": {"id": "qb-rbt-eurusd-p1-202612100200-trade", "comment": "QuantBrain|m=73834|p=1"},
+            }
+            slot2_trade = {
+                "id": "T200",
+                "instrument": "EUR_USD",
+                "currentUnits": "500",
+                "openTime": "2026-12-10T06:00:00.123456789Z",
+                "clientExtensions": {
+                    "id": "qb-rbt-eurusd-p1-s2-202612100600-trade",
+                    "comment": "QuantBrain|m=73834|p=1|s=2|parent=T100",
+                },
+            }
+            later_h4 = "2026-12-10T10:00:00Z"
+            d1 = _sample_decision(profile=1)
+            d2 = _sample_decision(profile=2)
+
+            # With Slot 1 + Slot 2 open on hedging=True, neither a 3rd P1 nor opposite P2 hedge is permitted.
+            _, _, r_p1 = trader._resolve_entry_slot(d1, later_h4, 30.0, [slot1_trade, slot2_trade], [], state)
+            _, _, r_p2 = trader._resolve_entry_slot(d2, later_h4, 30.0, [slot1_trade, slot2_trade], [], state)
+            self.assertEqual(r_p1, "frequency_or_existing_exposure_safeguard")
+            self.assertEqual(r_p2, "frequency_or_existing_exposure_safeguard")
+
+            # Even with only Slot 1 open and P2 addon disabled, opposite P2 hedge is still blocked.
+            _, _, r_p2_only_s1 = trader._resolve_entry_slot(d2, later_h4, 30.0, [slot1_trade], [], state)
+            self.assertEqual(r_p2_only_s1, "frequency_or_existing_exposure_safeguard")
+
+    def test_fractional_second_open_time_blocks_same_h4_bar(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            broker = _DummyBroker(allow_orders=True, hedging=False)
+            settings = RuleBasedOandaSettings(
+                instrument="EUR_USD",
+                units=1000.0,
+                state_path=Path(tmp) / "state.json",
+            )
+            params = RuleBasedPairParameters(
+                instrument="EUR_USD",
+                profile_1_addon=RuleBasedAddonConfig(enabled=True, min_h4_adx=25.0),
+            )
+            trader = OandaRuleBasedTrendTrader(broker, settings, params)
+            state = trader.store.load()
+
+            # LIMIT/market fill timestamp has fractional nanoseconds within the 06:00 H4 bar,
+            # while h4_bar has no fractional seconds.
+            slot1_trade = {
+                "id": "T100",
+                "instrument": "EUR_USD",
+                "currentUnits": "1000",
+                "openTime": "2026-12-10T06:00:00.123456789Z",
+                "clientExtensions": {"id": "qb-rbt-eurusd-p1-202612100200-trade", "comment": "QuantBrain|m=73834|p=1"},
+            }
+            d1 = _sample_decision(profile=1)
+            _, _, reason = trader._resolve_entry_slot(d1, "2026-12-10T06:00:00Z", 30.0, [slot1_trade], [], state)
+            self.assertEqual(reason, "frequency_or_existing_exposure_safeguard")
+
 
 if __name__ == "__main__":
     unittest.main()

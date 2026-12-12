@@ -684,6 +684,7 @@ class OandaRuleBasedTrendTrader:
                 if self.broker.config.allow_order_submission:
                     self.broker.close_trade(trade_id)
                     state["slot2_last_activity_h4_bar"][str(magic)] = h4_bar
+                    state["trades"].pop(trade_id, None)
                     changed = True
                 else:
                     action["dry_run"] = True
@@ -898,12 +899,17 @@ class OandaRuleBasedTrendTrader:
                 return 2, None, "addon_adx_below_threshold"
             if state.get("slot2_last_activity_h4_bar", {}).get(str(magic)) == h4_bar:
                 return 2, None, "frequency_or_existing_exposure_safeguard"
-            parent_open_time = str(parent_trade.get("openTime", ""))
-            if parent_open_time >= h4_bar:
+            parent_open_time = str(parent_trade.get("openTime", "")).strip()
+            if parent_open_time and _parse_time(parent_open_time) >= _parse_time(h4_bar):
                 return 2, None, "frequency_or_existing_exposure_safeguard"
             return 2, parent_id, None
 
-        # Fallback to existing hedging-aware safeguard when addon is disabled or max slots reached
+        # When Slot 2 is already open or add-on mode is enabled on either profile,
+        # enforce the strict Max-2 / no-opposite-hedge cap even on hedging accounts.
+        if slot2_trades or any(cfg.enabled for cfg in self.addon_configs.values()):
+            return 1, None, "frequency_or_existing_exposure_safeguard"
+
+        # Fallback to legacy hedging-aware safeguard only when add-on is disabled on both profiles.
         if self._frequency_blocked(decision, h4_bar, trades, orders, state):
             return 1, None, "frequency_or_existing_exposure_safeguard"
         return 1, None, None
@@ -927,7 +933,7 @@ class OandaRuleBasedTrendTrader:
             if identity:
                 if not self._account_hedging_enabled():
                     return True
-                if identity[1] == magic and str(timestamp) >= h4_bar:
+                if identity[1] == magic and str(timestamp).strip() and _parse_time(str(timestamp)) >= _parse_time(h4_bar):
                     return True
         return False
 
